@@ -209,6 +209,7 @@ class ConfiguracionIA(models.Model):
         GEMINI = "gemini", "Google Gemini"
         GROQ = "groq", "Groq"
         BEDROCK = "bedrock", "Amazon Bedrock (Ergo)"
+        OPENROUTER = "openrouter", "OpenRouter"
         PERSONALIZADO = "personalizado", "Compatible con OpenAI"
 
     unico = models.BooleanField(default=True, unique=True, editable=False)

@@ -29,6 +29,7 @@ AI_TOKEN_PRICES_USD = {
     ("bedrock", "us.amazon.ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
     ("bedrock", "global.amazon.ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
     ("bedrock", "amazon.ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
+    ("openrouter", "amazon/ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
 }
 
 

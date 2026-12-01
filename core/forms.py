@@ -331,6 +331,9 @@ AI_MODEL_OPTIONS = {
         ("global.amazon.ergo-1.0", "Amazon Ergo 1.0 (Global) — enrutamiento global"),
         ("amazon.ergo-1.0", "Amazon Ergo 1.0 — modelo base"),
     ],
+    "openrouter": [
+        ("amazon/ergo-1.0", "Amazon Ergo 1.0 (OpenRouter) — recomendado"),
+    ],
 }
 
 
