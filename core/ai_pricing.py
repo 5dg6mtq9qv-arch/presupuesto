@@ -26,6 +26,9 @@ AI_TOKEN_PRICES_USD = {
     ("gemini", "gemini-2.5-pro"): (Decimal("1.25"), Decimal("0.125"), Decimal("10.00")),
     ("groq", "openai/gpt-oss-20b"): (Decimal("0.075"), Decimal("0.037"), Decimal("0.30")),
     ("groq", "openai/gpt-oss-120b"): (Decimal("0.15"), Decimal("0.075"), Decimal("0.60")),
+    ("bedrock", "us.amazon.ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
+    ("bedrock", "global.amazon.ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
+    ("bedrock", "amazon.ergo-1.0"): (Decimal("1.00"), Decimal("0.03"), Decimal("3.00")),
 }
 
 

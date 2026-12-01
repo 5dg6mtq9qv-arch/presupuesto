@@ -326,6 +326,11 @@ AI_MODEL_OPTIONS = {
         ("llama-3.3-70b-versatile", "Llama 3.3 70B — versátil"),
         ("llama-3.1-8b-instant", "Llama 3.1 8B — máxima velocidad"),
     ],
+    "bedrock": [
+        ("us.amazon.ergo-1.0", "Amazon Ergo 1.0 (US) — recomendado en Bedrock"),
+        ("global.amazon.ergo-1.0", "Amazon Ergo 1.0 (Global) — enrutamiento global"),
+        ("amazon.ergo-1.0", "Amazon Ergo 1.0 — modelo base"),
+    ],
 }
 
 

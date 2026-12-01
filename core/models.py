@@ -208,6 +208,7 @@ class ConfiguracionIA(models.Model):
         ANTHROPIC = "anthropic", "Anthropic Claude"
         GEMINI = "gemini", "Google Gemini"
         GROQ = "groq", "Groq"
+        BEDROCK = "bedrock", "Amazon Bedrock (Ergo)"
         PERSONALIZADO = "personalizado", "Compatible con OpenAI"
 
     unico = models.BooleanField(default=True, unique=True, editable=False)

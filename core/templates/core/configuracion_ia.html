@@ -168,6 +168,10 @@
         url: "https://api.groq.com/openai/v1",
         html: '<strong>Groq:</strong> crea una clave en <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq Console</a>.'
       },
+      bedrock: {
+        url: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        html: '<strong>Amazon Bedrock (Ergo):</strong> genera una <a href="https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html" target="_blank" rel="noopener">Amazon Bedrock API Key</a> y ajusta la región en la URL base si no usas <code>us-east-1</code>.'
+      },
       personalizado: {
         html: '<strong>Servicio personalizado:</strong> escribe el modelo y la URL base de una API compatible con OpenAI en Opciones avanzadas.'
       }
@@ -178,7 +182,8 @@
       openai: "OpenAI",
       anthropic: "Anthropic Claude",
       gemini: "Google Gemini",
-      groq: "Groq"
+      groq: "Groq",
+      bedrock: "Amazon Bedrock (Ergo)"
     };
     const customOptionValue = "__custom_model__";
 
