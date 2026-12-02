@@ -4478,3 +4478,60 @@ class PlantillaMovimientoTests(TestCase):
         del_resp = self.client.post(reverse("finance_object_delete", args=["plantilla", plantilla.pk]))
         self.assertEqual(del_resp.status_code, 302)
         self.assertFalse(PlantillaMovimiento.objects.filter(pk=plantilla.pk).exists())
+
+    def test_atajo_un_clic_registra_directo(self):
+        plantilla = PlantillaMovimiento.objects.create(
+            usuario=self.user,
+            nombre="Pasaje rápido",
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Pasaje bus",
+            monto=Decimal("0.35"),
+            activo=True,
+        )
+        dash = self.client.get(reverse("dashboard"))
+        self.assertContains(dash, reverse("plantilla_usar", args=[plantilla.pk]))
+
+        resp = self.client.post(reverse("plantilla_usar", args=[plantilla.pk]), {"next": reverse("dashboard")})
+        self.assertRedirects(resp, reverse("dashboard"))
+        self.assertTrue(
+            MovimientoFinanciero.objects.filter(
+                usuario=self.user,
+                tipo=MovimientoFinanciero.Tipo.GASTO,
+                concepto="Pasaje bus",
+                monto=Decimal("0.35"),
+                estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ).exists()
+        )
+        plantilla.refresh_from_db()
+        self.assertEqual(plantilla.veces_usado, 1)
+
+    def test_editar_gasto_a_ingreso(self):
+        mov = MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Reembolso",
+            monto=Decimal("25.00"),
+            fecha=datetime(2026, 12, 1).date(),
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        resp = self.client.post(
+            reverse("movimiento_update", args=[mov.pk]),
+            {
+                "tipo": MovimientoFinanciero.Tipo.INGRESO,
+                "categoria": self.categoria.pk,
+                "cuenta": self.cuenta.pk,
+                "metodo_pago": self.metodo.pk,
+                "concepto": "Reembolso",
+                "monto": "25.00",
+                "fecha": "2026-12-01",
+            },
+        )
+        self.assertRedirects(resp, f"{reverse('movimiento_list')}?tipo=ingreso")
+        mov.refresh_from_db()
+        self.assertEqual(mov.tipo, MovimientoFinanciero.Tipo.INGRESO)

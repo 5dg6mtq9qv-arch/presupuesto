@@ -856,8 +856,9 @@ class MovimientoFinancieroForm(UserScopedModelForm):
 
     class Meta:
         model = MovimientoFinanciero
-        fields = ["categoria", "cuenta", "metodo_pago", "acreedor_credito", "nuevo_acreedor_credito", "numero_cuotas_credito", "etiquetas", "monto", "fecha", "fecha_pago", "concepto", "comprobante"]
+        fields = ["tipo", "categoria", "cuenta", "metodo_pago", "acreedor_credito", "nuevo_acreedor_credito", "numero_cuotas_credito", "etiquetas", "monto", "fecha", "fecha_pago", "concepto", "comprobante"]
         labels = {
+            "tipo": "Tipo",
             "categoria": "Categoría",
             "concepto": "Descripción",
             "comprobante": "Comprobante",
@@ -912,11 +913,20 @@ class MovimientoFinancieroForm(UserScopedModelForm):
         self.fields["acreedor_credito"].empty_label = "Selecciona un acreedor"
         self.fields["etiquetas"].queryset = Etiqueta.objects.filter(usuario=user).order_by("nombre")
         self.fields["etiquetas"].label = "Etiquetas"
-        if self.tipo != MovimientoFinanciero.Tipo.GASTO:
+        if self.tipo != MovimientoFinanciero.Tipo.GASTO and not self.instance.pk:
             self.fields.pop("fecha_pago", None)
             self.fields.pop("acreedor_credito", None)
             self.fields.pop("nuevo_acreedor_credito", None)
             self.fields.pop("numero_cuotas_credito", None)
+        if not self.instance.pk:
+            self.fields.pop("tipo", None)
+        else:
+            deuda_origen = getattr(self.instance, "deuda_generada", None)
+            if deuda_origen and deuda_origen.pagos.filter(estado=PagoDeuda.Estado.CONFIRMADO).exists():
+                self.fields["tipo"].disabled = True
+                self.fields["tipo"].help_text = "No puedes cambiar el tipo porque este gasto ya tiene cuotas pagadas."
+        if "numero_cuotas_credito" in self.fields:
+            self.fields["numero_cuotas_credito"].required = False
         if not self.is_bound and not self.instance.pk:
             self.fields["fecha"].initial = timezone.localdate().isoformat()
             self.fields["cuenta"].initial = get_general_account(user)
@@ -926,6 +936,7 @@ class MovimientoFinancieroForm(UserScopedModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        tipo_efectivo = cleaned_data.get("tipo") or self.tipo
         categoria = cleaned_data.get("categoria")
         metodo_pago = cleaned_data.get("metodo_pago")
         cuenta = cleaned_data.get("cuenta")
@@ -935,37 +946,41 @@ class MovimientoFinancieroForm(UserScopedModelForm):
         fecha = cleaned_data.get("fecha")
         fecha_pago = cleaned_data.get("fecha_pago")
 
-        if self.tipo == MovimientoFinanciero.Tipo.GASTO and not categoria:
+        if tipo_efectivo == MovimientoFinanciero.Tipo.GASTO and not categoria:
             self.add_error("categoria", "Selecciona una categoría para que el gasto aparezca correctamente en las gráficas.")
 
-        es_credito = metodo_pago and metodo_pago.tipo == MetodoPago.Tipo.CREDITO
-        if self.tipo == MovimientoFinanciero.Tipo.GASTO and not es_credito and not cuenta:
-            self.add_error("cuenta", "Selecciona la cuenta de donde sale el dinero.")
-        if self.tipo == MovimientoFinanciero.Tipo.GASTO and es_credito and not fecha_pago:
+        es_credito = tipo_efectivo == MovimientoFinanciero.Tipo.GASTO and metodo_pago and metodo_pago.tipo == MetodoPago.Tipo.CREDITO
+        if not es_credito and not cuenta:
+            self.add_error(
+                "cuenta",
+                "Selecciona dónde entra el dinero." if tipo_efectivo == MovimientoFinanciero.Tipo.INGRESO else "Selecciona la cuenta de donde sale el dinero.",
+            )
+        if tipo_efectivo == MovimientoFinanciero.Tipo.GASTO and es_credito and not fecha_pago:
             self.add_error("fecha_pago", "Indica la fecha máxima de pago de la tarjeta.")
-        if self.tipo == MovimientoFinanciero.Tipo.GASTO and es_credito:
+        if tipo_efectivo == MovimientoFinanciero.Tipo.GASTO and es_credito:
             if acreedor_credito and nuevo_acreedor:
                 self.add_error("nuevo_acreedor_credito", "Selecciona un acreedor o crea uno nuevo, no ambos.")
             elif not acreedor_credito and not nuevo_acreedor:
                 self.add_error("acreedor_credito", "Selecciona un acreedor o escribe uno nuevo para la compra a crédito.")
             if not numero_cuotas or numero_cuotas < 1:
                 self.add_error("numero_cuotas_credito", "Indica al menos una cuota.")
-        if self.tipo == MovimientoFinanciero.Tipo.GASTO and es_credito and fecha and fecha_pago and fecha_pago < fecha:
+        if tipo_efectivo == MovimientoFinanciero.Tipo.GASTO and es_credito and fecha and fecha_pago and fecha_pago < fecha:
             self.add_error("fecha_pago", "La fecha máxima de pago no puede ser anterior a la fecha de compra.")
-        if self.tipo == MovimientoFinanciero.Tipo.GASTO and not es_credito:
+        if not es_credito:
             cleaned_data["fecha_pago"] = None
             cleaned_data["acreedor_credito"] = None
             cleaned_data["nuevo_acreedor_credito"] = ""
             cleaned_data["numero_cuotas_credito"] = 1
-        elif self.tipo == MovimientoFinanciero.Tipo.GASTO and es_credito:
+        elif es_credito:
             cleaned_data["cuenta"] = None
 
         return cleaned_data
 
     def save(self, commit=True):
         instance = super().save(commit=False)
+        tipo_efectivo = self.cleaned_data.get("tipo") or self.tipo
         nombre_nuevo = (self.cleaned_data.get("nuevo_acreedor_credito") or "").strip()
-        if nombre_nuevo:
+        if nombre_nuevo and tipo_efectivo == MovimientoFinanciero.Tipo.GASTO:
             acreedor = Acreedor.objects.filter(usuario=self.user, nombre__iexact=nombre_nuevo).first()
             if not acreedor:
                 acreedor = Acreedor.objects.create(usuario=self.user, nombre=nombre_nuevo)
@@ -973,7 +988,7 @@ class MovimientoFinancieroForm(UserScopedModelForm):
         if instance.categoria_id and not instance.categoria.parent_id:
             instance.categoria = get_general_subcategory(instance.categoria)
         es_credito = (
-            self.tipo == MovimientoFinanciero.Tipo.GASTO
+            tipo_efectivo == MovimientoFinanciero.Tipo.GASTO
             and instance.metodo_pago_id
             and instance.metodo_pago.tipo == MetodoPago.Tipo.CREDITO
         )
@@ -981,8 +996,8 @@ class MovimientoFinancieroForm(UserScopedModelForm):
             instance.cuenta = None
         elif not instance.cuenta_id:
             instance.cuenta = get_general_account(self.user)
-        if self.tipo:
-            instance.tipo = self.tipo
+        if tipo_efectivo:
+            instance.tipo = tipo_efectivo
         if commit:
             instance.save()
             self.save_m2m()

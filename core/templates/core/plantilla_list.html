@@ -79,9 +79,19 @@
             <td>{{ plantilla.veces_usado }}</td>
             <td class="text-end">
               <span class="action-icons">
-                <a class="btn btn-sm btn-outline-success btn-icon" href="{% if plantilla.tipo == 'ingreso' %}{% url 'movimiento_ingreso_create' %}{% else %}{% url 'movimiento_gasto_create' %}{% endif %}?plantilla={{ plantilla.pk }}" title="Usar ahora" aria-label="Usar ahora">
-                  <span class="material-symbols-outlined">bolt</span>
-                </a>
+                {% if plantilla.es_directo %}
+                  <form method="post" action="{% url 'plantilla_usar' plantilla.pk %}" style="display:inline;">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{% url 'plantilla_list' %}">
+                    <button class="btn btn-sm btn-outline-success btn-icon" type="submit" title="Registrar en 1 clic" aria-label="Registrar en 1 clic">
+                      <span class="material-symbols-outlined">bolt</span>
+                    </button>
+                  </form>
+                {% else %}
+                  <a class="btn btn-sm btn-outline-success btn-icon" href="{% if plantilla.tipo == 'ingreso' %}{% url 'movimiento_ingreso_create' %}{% else %}{% url 'movimiento_gasto_create' %}{% endif %}?plantilla={{ plantilla.pk }}" title="Usar ahora" aria-label="Usar ahora">
+                    <span class="material-symbols-outlined">bolt</span>
+                  </a>
+                {% endif %}
                 <a class="btn btn-sm btn-outline-primary btn-icon" href="{% url 'finance_object_update' 'plantilla' plantilla.pk %}" title="Editar" aria-label="Editar">
                   <span class="material-symbols-outlined">edit</span>
                 </a>

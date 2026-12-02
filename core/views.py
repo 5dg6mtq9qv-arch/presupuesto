@@ -2015,6 +2015,18 @@ def recurrente_list(request):
     )
 
 
+def _atajos_con_modo(items):
+    result = list(items)
+    for item in result:
+        item.es_directo = bool(
+            item.activo
+            and item.monto is not None
+            and item.monto > 0
+            and not (item.metodo_pago_id and item.metodo_pago.tipo == MetodoPago.Tipo.CREDITO)
+        )
+    return result
+
+
 @login_required
 def plantilla_list(request):
     form = PlantillaMovimientoForm(user=request.user)
@@ -2034,11 +2046,62 @@ def plantilla_list(request):
             Q(nombre__icontains=q) | Q(concepto__icontains=q) | Q(categoria__nombre__icontains=q)
         )
     page_obj, list_querystring = paginate_queryset(request, plantillas)
+    _atajos_con_modo(page_obj)
     return render(
         request,
         "core/plantilla_list.html",
         {"form": form, "plantillas": page_obj, "page_obj": page_obj, "list_querystring": list_querystring, "filters": {"q": q}},
     )
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def plantilla_usar(request, pk):
+    plantilla = get_object_or_404(PlantillaMovimiento, pk=pk, usuario=request.user, activo=True)
+    es_credito = bool(plantilla.metodo_pago_id and plantilla.metodo_pago.tipo == MetodoPago.Tipo.CREDITO)
+    if plantilla.monto is None or plantilla.monto <= 0 or es_credito:
+        target_name = (
+            "movimiento_ingreso_create"
+            if plantilla.tipo == MovimientoFinanciero.Tipo.INGRESO
+            else "movimiento_gasto_create"
+        )
+        messages.info(request, "Completa el monto o la fecha de pago para registrar este atajo.")
+        return redirect(f"{reverse(target_name)}?plantilla={plantilla.pk}")
+
+    cuenta = plantilla.cuenta if (plantilla.cuenta_id and plantilla.cuenta.activa) else get_general_account(request.user)
+    categoria = plantilla.categoria
+    if categoria and not categoria.parent_id:
+        categoria = get_general_subcategory(categoria)
+    movimiento = MovimientoFinanciero.objects.create(
+        usuario=request.user,
+        tipo=plantilla.tipo,
+        categoria=categoria,
+        cuenta=cuenta,
+        metodo_pago=plantilla.metodo_pago,
+        concepto=plantilla.concepto,
+        monto=plantilla.monto,
+        fecha=timezone.localdate(),
+        estado=MovimientoFinanciero.Estado.CONFIRMADO,
+    )
+    etiquetas_ids = list(plantilla.etiquetas.values_list("pk", flat=True))
+    if etiquetas_ids:
+        movimiento.etiquetas.set(etiquetas_ids)
+    PlantillaMovimiento.objects.filter(pk=plantilla.pk, usuario=request.user).update(veces_usado=F("veces_usado") + 1)
+    registrar_auditoria(
+        request,
+        RegistroAuditoria.Accion.CREAR,
+        movimiento,
+        cambios={"atajo": plantilla.nombre, "monto": str(movimiento.monto)},
+    )
+    messages.success(
+        request,
+        f"{plantilla.get_tipo_display()} registrado: {movimiento.concepto} (${movimiento.monto:.2f}).",
+    )
+    next_url = (request.POST.get("next") or "").strip()
+    if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(next_url)
+    return redirect("dashboard")
 
 
 @login_required
@@ -3351,12 +3414,11 @@ def dashboard(request):
         "core/dashboard.html",
         {
             "hoy": hoy,
-            "atajos_gasto": list(
+            "atajos_gasto": _atajos_con_modo(
                 PlantillaMovimiento.objects.filter(
                     usuario=request.user,
-                    tipo=MovimientoFinanciero.Tipo.GASTO,
                     activo=True,
-                )[:6]
+                ).select_related("cuenta", "metodo_pago")[:8]
             ),
             "periodos_reporte": periodos_reporte,
             "tareas_hoy": tareas_hoy,
@@ -4788,16 +4850,22 @@ def movimiento_update(request, pk):
         )
         if form.is_valid():
             monto_anterior = movimiento.monto
+            tipo_anterior = movimiento.tipo
             movimiento = form.save()
             sincronizar_deuda_compra_credito(movimiento)
             registrar_auditoria(
                 request,
                 RegistroAuditoria.Accion.ACTUALIZAR,
                 movimiento,
-                cambios={"monto_anterior": str(monto_anterior), "monto_nuevo": str(movimiento.monto)},
+                cambios={
+                    "monto_anterior": str(monto_anterior),
+                    "monto_nuevo": str(movimiento.monto),
+                    "tipo_anterior": tipo_anterior,
+                    "tipo_nuevo": movimiento.tipo,
+                },
             )
             messages.success(request, "Movimiento actualizado.")
-            return redirect(f"{reverse('movimiento_list')}?tipo={tipo}")
+            return redirect(f"{reverse('movimiento_list')}?tipo={movimiento.tipo}")
     else:
         form = MovimientoFinancieroForm(instance=movimiento, user=request.user, tipo=tipo)
     return render(

@@ -61,6 +61,7 @@ urlpatterns = [
     path("presupuestos/sugerencia/", views.presupuesto_sugerencia, name="presupuesto_sugerencia"),
     path("recurrentes/", views.recurrente_list, name="recurrente_list"),
     path("atajos/", views.plantilla_list, name="plantilla_list"),
+    path("atajos/<int:pk>/usar/", views.plantilla_usar, name="plantilla_usar"),
     path("finanzas/<str:kind>/<int:pk>/editar/", views.finance_object_update, name="finance_object_update"),
     path("finanzas/<str:kind>/<int:pk>/eliminar/", views.finance_object_delete, name="finance_object_delete"),
     path("usuarios/", views.usuario_list, name="usuario_list"),

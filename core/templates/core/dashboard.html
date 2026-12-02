@@ -88,10 +88,21 @@
         Atajos rápidos:
       </span>
       {% for atajo in atajos_gasto %}
-        <a class="btn btn-sm btn-outline-secondary" href="{% url 'movimiento_gasto_create' %}?plantilla={{ atajo.pk }}" style="border-radius:999px; display:inline-flex; align-items:center; gap:.3rem;">
-          <span>{{ atajo.nombre }}</span>
-          {% if atajo.monto is not None %}<small class="muted">${{ atajo.monto|floatformat:2 }}</small>{% endif %}
-        </a>
+        {% if atajo.es_directo %}
+          <form method="post" action="{% url 'plantilla_usar' atajo.pk %}" style="display:inline;">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{% url 'dashboard' %}">
+            <button type="submit" class="btn btn-sm {% if atajo.tipo == 'ingreso' %}btn-outline-success{% else %}btn-outline-secondary{% endif %}" style="border-radius:999px; display:inline-flex; align-items:center; gap:.3rem;" title="Registrar {{ atajo.get_tipo_display|lower }} ahora">
+              <span>{{ atajo.nombre }}</span>
+              <small class="{% if atajo.tipo == 'ingreso' %}text-success{% else %}muted{% endif %}">{% if atajo.tipo == 'ingreso' %}+{% else %}-{% endif %}${{ atajo.monto|floatformat:2 }}</small>
+            </button>
+          </form>
+        {% else %}
+          <a class="btn btn-sm {% if atajo.tipo == 'ingreso' %}btn-outline-success{% else %}btn-outline-secondary{% endif %}" href="{% if atajo.tipo == 'ingreso' %}{% url 'movimiento_ingreso_create' %}{% else %}{% url 'movimiento_gasto_create' %}{% endif %}?plantilla={{ atajo.pk }}" style="border-radius:999px; display:inline-flex; align-items:center; gap:.3rem;">
+            <span>{{ atajo.nombre }}</span>
+            {% if atajo.monto is not None %}<small class="muted">${{ atajo.monto|floatformat:2 }}</small>{% endif %}
+          </a>
+        {% endif %}
       {% endfor %}
     </div>
     <a class="muted" href="{% url 'plantilla_list' %}" style="font-size:0.82rem; text-decoration:none;">Gestionar</a>
