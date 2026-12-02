@@ -1,4 +1,5 @@
 import json
+import uuid
 from datetime import date
 from unittest.mock import patch
 
@@ -15,8 +16,10 @@ from .models import (
     Acreedor,
     AjusteSaldo,
     Categoria,
+    ConversacionIA,
     CuentaFinanciera,
     Deuda,
+    MensajeIA,
     MetodoPago,
     MovimientoFinanciero,
     MovimientoRecurrente,
@@ -291,3 +294,132 @@ class AutonomousFinanceTests(TestCase):
         target_rec.save(update_fields=["estado"])
         recs_after = generate_proactive_recommendations(self.user, today=date(2026, 10, 3), context=ctx)
         self.assertNotIn("priorizar_deuda_mayor_tasa", {r.codigo for r in recs_after})
+
+    @override_settings(AI_ASSISTANT_ENABLED=True, AI_API_KEY="secreto-de-prueba")
+    @patch("core.views.ask_financial_assistant")
+    def test_conversacion_ia_persiste_historial_y_permite_nueva_conversacion(self, mocked_assistant):
+        mocked_assistant.return_value = {
+            "respuesta": "Tu saldo disponible es 500.00.",
+            "evidencia": [],
+            "advertencia": "",
+            "periodo": {},
+        }
+        self.client.force_login(self.user)
+
+        first = self.client.post(
+            reverse("asistente_financiero_preguntar"),
+            data=json.dumps({
+                "pregunta": "¿Cuánto tengo disponible?",
+                "historial": [],
+                "request_id": str(uuid.uuid4()),
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(first.status_code, 200)
+        conv_id = first.json()["conversacion_id"]
+        conv = ConversacionIA.objects.get(pk=conv_id, usuario=self.user)
+        self.assertEqual(conv.titulo, "¿Cuánto tengo disponible?")
+        self.assertEqual(conv.mensajes.count(), 2)
+
+        # Segunda pregunta sin historial explícito: debe cargar los 2 mensajes previos desde BD
+        second = self.client.post(
+            reverse("asistente_financiero_preguntar"),
+            data=json.dumps({
+                "pregunta": "¿Y si ahorro 100?",
+                "historial": [],
+                "conversacion_id": conv_id,
+                "request_id": str(uuid.uuid4()),
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(second.status_code, 200)
+        _, kwargs = mocked_assistant.call_args
+        self.assertEqual(len(kwargs["history"]), 2)
+        self.assertEqual(kwargs["history"][0]["role"], "user")
+        self.assertEqual(kwargs["history"][1]["role"], "assistant")
+
+        # Al recargar la vista, debe hidratar los 4 mensajes guardados
+        page = self.client.get(reverse("asistente_financiero"))
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context["conversacion_activa"].pk, conv_id)
+        self.assertEqual(len(page.context["mensajes_conversacion"]), 4)
+
+        # Iniciar nueva conversación crea un hilo vacío activo
+        new_resp = self.client.post(reverse("asistente_financiero_nueva"))
+        self.assertEqual(new_resp.status_code, 302)
+        self.assertEqual(ConversacionIA.objects.filter(usuario=self.user).count(), 2)
+        latest = ConversacionIA.objects.filter(usuario=self.user).order_by("-actualizado", "-pk").first()
+        self.assertNotEqual(latest.pk, conv_id)
+        self.assertEqual(latest.mensajes.count(), 0)
+
+    def test_analyze_spending_detecta_gastos_hormiga_y_suscripciones_no_registradas(self):
+        cat_ocio = Categoria.objects.create(usuario=self.user, nombre="Ocio", tipo=Categoria.Tipo.GASTO)
+        cuenta = CuentaFinanciera.objects.create(usuario=self.user, nombre="Banco", tipo=CuentaFinanciera.Tipo.BANCO)
+        metodo = MetodoPago.objects.create(usuario=self.user, nombre="Débito")
+
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.INGRESO,
+            cuenta=cuenta,
+            metodo_pago=metodo,
+            concepto="Sueldo",
+            monto="1500.00",
+            fecha=date(2026, 10, 1),
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        for day, concept, amount in [
+            (2, "Café", "4.50"),
+            (4, "Snack", "3.25"),
+            (6, "Spotify", "9.99"),
+        ]:
+            MovimientoFinanciero.objects.create(
+                usuario=self.user,
+                tipo=MovimientoFinanciero.Tipo.GASTO,
+                categoria=cat_ocio,
+                cuenta=cuenta,
+                metodo_pago=metodo,
+                concepto=concept,
+                monto=amount,
+                fecha=date(2026, 10, day),
+                estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            )
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=cat_ocio,
+            cuenta=cuenta,
+            metodo_pago=metodo,
+            concepto="Spotify",
+            monto="9.99",
+            fecha=date(2026, 9, 6),
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+
+        spending = analyze_spending(self.user, {"meses_historial": 3}, today=date(2026, 10, 10))
+        hormiga = spending["gastos_hormiga_mes_actual"]
+        self.assertEqual(hormiga["cantidad"], 3)
+        self.assertEqual(hormiga["total"], "17.74")
+
+        subs = spending["posibles_suscripciones_no_registradas"]
+        self.assertTrue(any(item["concepto"] == "Spotify" and item["meses_detectados"] == 2 for item in subs))
+        self.assertIn("flujo_neto_estimado_proximo_mes", spending["proyecciones"])
+
+    def test_simulador_calcula_interes_ahorrado_con_deuda_mayor_costo(self):
+        ctx = {
+            "periodo": {"anio": 2026, "mes": 10},
+            "balance_caja": "300.00",
+            "cierre_estimado_mes_actual": {"balance_caja_estimado_cierre_mes": "450.00"},
+            "deudas_activas": {
+                "saldo_total_pendiente": "1200.00",
+                "deuda_mayor_costo": {"tasa_interes_anual": "48.00"},
+            },
+            "objetivos_activos": [],
+        }
+        sim = simulate_financial_scenario(
+            self.user,
+            {"pago_deuda_mensual_adicional": 100, "horizonte_meses": 6},
+            context=ctx,
+        )
+        self.assertEqual(sim["flujo_mensual_base_proyectado"], "450.00")
+        self.assertEqual(sim["tasa_interes_anual_referencia"], "48.00")
+        self.assertGreater(Decimal(sim["interes_estimado_ahorrado"]), Decimal("0.00"))

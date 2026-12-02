@@ -202,6 +202,42 @@ class RecomendacionFinanciera(models.Model):
         return self.titulo
 
 
+class ConversacionIA(models.Model):
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="conversaciones_ia")
+    titulo = models.CharField(max_length=160, default="Nueva conversación")
+    activa = models.BooleanField(default=True)
+    creado = models.DateTimeField(auto_now_add=True)
+    actualizado = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"analisis"."conversacion_ia"'
+        ordering = ["-actualizado", "-pk"]
+
+    def __str__(self):
+        return f"{self.usuario}: {self.titulo}"
+
+
+class MensajeIA(models.Model):
+    class Rol(models.TextChoices):
+        USER = "user", "Usuario"
+        ASSISTANT = "assistant", "Asistente"
+
+    conversacion = models.ForeignKey(ConversacionIA, on_delete=models.CASCADE, related_name="mensajes")
+    rol = models.CharField(max_length=20, choices=Rol.choices)
+    contenido = models.TextField()
+    evidencia = models.JSONField(default=list, blank=True)
+    advertencia = models.TextField(blank=True)
+    pregunta_aclaratoria = models.TextField(blank=True)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"analisis"."mensaje_ia"'
+        ordering = ["creado", "pk"]
+
+    def __str__(self):
+        return f"{self.rol}: {self.contenido[:40]}"
+
+
 class ConfiguracionIA(models.Model):
     class Proveedor(models.TextChoices):
         OPENAI = "openai", "OpenAI"

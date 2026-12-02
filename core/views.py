@@ -37,6 +37,7 @@ from .ai_assistant import (
     AIAssistantError,
     _provider_message,
     ask_financial_assistant,
+    build_financial_context,
     cancel_quick_movement,
     confirm_quick_movement,
     user_can_use_ai,
@@ -97,11 +98,13 @@ from .models import (
     ConfiguracionIA,
     ConfiguracionTelegram,
     ConsumoIA,
+    ConversacionIA,
     CuentaFinanciera,
     Deuda,
     EliminacionRegistro,
     Etiqueta,
     ImportacionBancaria,
+    MensajeIA,
     MetodoPago,
     MovimientoFinanciero,
     MovimientoRecurrente,
@@ -179,14 +182,51 @@ def _pending_ai_response(request_id):
     )
 
 
+def _active_ai_conversation(user, conversation_id=None):
+    if conversation_id:
+        conv = ConversacionIA.objects.filter(pk=conversation_id, usuario=user).first()
+        if conv is not None:
+            if not conv.activa:
+                ConversacionIA.objects.filter(usuario=user, activa=True).exclude(pk=conv.pk).update(activa=False)
+                conv.activa = True
+                conv.save(update_fields=["activa", "actualizado"])
+            return conv
+    conv = ConversacionIA.objects.filter(usuario=user, activa=True).order_by("-actualizado", "-pk").first()
+    if conv is None:
+        conv = ConversacionIA.objects.filter(usuario=user).order_by("-actualizado", "-pk").first()
+        if conv is not None:
+            conv.activa = True
+            conv.save(update_fields=["activa", "actualizado"])
+        else:
+            conv = ConversacionIA.objects.create(usuario=user, activa=True)
+    return conv
+
+
 @login_required
 def asistente_financiero(request):
     if not user_can_use_ai(request.user):
         return HttpResponseForbidden("No tienes autorización para utilizar el asistente de IA.")
     ai_config = get_ai_runtime_config()
     today = timezone.localdate()
-    if not RecomendacionFinanciera.objects.filter(usuario=request.user, generado_para_fecha=today).exists():
-        generate_proactive_recommendations(request.user, today=today)
+    context = build_financial_context(request.user, today=today)
+    context_hash = hashlib.sha256(json.dumps(context, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    existing_today = RecomendacionFinanciera.objects.filter(usuario=request.user, generado_para_fecha=today).first()
+    if existing_today is None or existing_today.contexto_hash != context_hash:
+        generate_proactive_recommendations(request.user, today=today, context=context)
+
+    chat_id = request.GET.get("chat", "").strip()
+    conversacion = _active_ai_conversation(request.user, int(chat_id) if chat_id.isdigit() else None)
+    mensajes_conversacion = [
+        {
+            "role": msg.rol,
+            "content": msg.contenido,
+            "evidencia": msg.evidencia,
+            "advertencia": msg.advertencia,
+            "pregunta_aclaratoria": msg.pregunta_aclaratoria,
+        }
+        for msg in conversacion.mensajes.order_by("creado", "pk")[:60]
+    ]
+    conversaciones_recientes = list(ConversacionIA.objects.filter(usuario=request.user).order_by("-actualizado", "-pk")[:8])
     return render(
         request,
         "core/asistente_financiero.html",
@@ -196,8 +236,21 @@ def asistente_financiero(request):
             "objetivos": ObjetivoFinanciero.objects.filter(usuario=request.user).exclude(estado=ObjetivoFinanciero.Estado.CANCELADO)[:10],
             "objetivo_form": ObjetivoFinancieroForm(),
             "recomendaciones": RecomendacionFinanciera.objects.filter(usuario=request.user)[:8],
+            "conversacion_activa": conversacion,
+            "conversaciones_recientes": conversaciones_recientes,
+            "mensajes_conversacion": mensajes_conversacion,
         },
     )
+
+
+@login_required
+@require_POST
+def asistente_financiero_nueva(request):
+    if not user_can_use_ai(request.user):
+        return HttpResponseForbidden("No tienes autorización para utilizar el asistente de IA.")
+    ConversacionIA.objects.filter(usuario=request.user, activa=True).update(activa=False)
+    ConversacionIA.objects.create(usuario=request.user, activa=True)
+    return redirect("asistente_financiero")
 
 
 @login_required
@@ -280,17 +333,21 @@ def asistente_financiero_preguntar(request):
         return JsonResponse({"ok": False, "error": "Escribe un mensaje para continuar."}, status=400)
     if len(question) > 600:
         return JsonResponse({"ok": False, "error": "La pregunta no puede superar 600 caracteres."}, status=400)
+    raw_conv_id = str(body.get("conversacion_id") or "").strip()
+    conversacion = _active_ai_conversation(
+        request.user,
+        int(raw_conv_id) if raw_conv_id.isdigit() else None,
+    )
     raw_history = body.get("historial", [])
     if not isinstance(raw_history, list):
         return JsonResponse({"ok": False, "error": "El historial de conversación no es válido."}, status=400)
     history = []
-    for item in raw_history[-10:]:
+    for item in raw_history[-16:]:
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
             continue
-        content = str(item.get("content") or "").strip()[:1000]
+        content = str(item.get("content") or "").strip()[:2000]
         if content:
             history.append({"role": item["role"], "content": content})
-
     raw_request_id = str(body.get("request_id") or "").strip()
     try:
         request_id = str(uuid.UUID(raw_request_id)) if raw_request_id else str(uuid.uuid4())
@@ -298,6 +355,13 @@ def asistente_financiero_preguntar(request):
         return JsonResponse({"ok": False, "error": "El identificador de la consulta no es válido."}, status=400)
 
     fingerprint = _ai_request_fingerprint(question, history)
+    if not history:
+        db_msgs = list(conversacion.mensajes.order_by("-creado", "-pk")[:16])
+        history = [
+            {"role": msg.rol, "content": msg.contenido[:2000]}
+            for msg in reversed(db_msgs)
+            if msg.contenido
+        ]
     idempotency_key = _ai_request_cache_key(request.user.pk, request_id)
     now = time.time()
     pending_entry = {
@@ -355,7 +419,25 @@ def asistente_financiero_preguntar(request):
             {"ok": False, "error": "No fue posible completar la consulta en este momento. Intenta nuevamente."},
             status=500,
         )
-    response_payload = {"ok": True, "request_id": request_id, **answer}
+    MensajeIA.objects.create(
+        conversacion=conversacion,
+        rol=MensajeIA.Rol.USER,
+        contenido=question,
+    )
+    MensajeIA.objects.create(
+        conversacion=conversacion,
+        rol=MensajeIA.Rol.ASSISTANT,
+        contenido=answer.get("respuesta", ""),
+        evidencia=answer.get("evidencia") or [],
+        advertencia=answer.get("advertencia") or "",
+        pregunta_aclaratoria=answer.get("pregunta_aclaratoria") or "",
+    )
+    if conversacion.titulo == "Nueva conversación":
+        conversacion.titulo = question.strip().splitlines()[0][:80] or "Conversación"
+        conversacion.save(update_fields=["titulo", "actualizado"])
+    else:
+        conversacion.save(update_fields=["actualizado"])
+    response_payload = {"ok": True, "request_id": request_id, "conversacion_id": conversacion.pk, **answer}
     cache.set(
         idempotency_key,
         {
@@ -624,17 +706,25 @@ def asistente_borrador_movimiento_accion(request, accion):
             result = confirm_quick_movement(request.user, {})
             if not result.get("creado"):
                 return JsonResponse({"ok": False, "error": result.get("error", "No fue posible confirmar el movimiento.")}, status=400)
+            resp_text = f"{result['tipo'].capitalize()} registrado: {result['concepto']} por {result['monto']} USD."
+            evid = [f"Fecha: {result['fecha']}", f"Categoría: {result['categoria']}"]
+            conv = _active_ai_conversation(request.user)
+            MensajeIA.objects.create(conversacion=conv, rol=MensajeIA.Rol.USER, contenido="Confirmar y guardar")
+            MensajeIA.objects.create(conversacion=conv, rol=MensajeIA.Rol.ASSISTANT, contenido=resp_text, evidencia=evid)
             return JsonResponse(
                 {
                     "ok": True,
-                    "respuesta": f"{result['tipo'].capitalize()} registrado: {result['concepto']} por {result['monto']} USD.",
-                    "evidencia": [f"Fecha: {result['fecha']}", f"Categoría: {result['categoria']}"],
+                    "respuesta": resp_text,
+                    "evidencia": evid,
                     "advertencia": "",
                     "borrador_movimiento": None,
                 }
             )
         if accion == "cancelar":
             result = cancel_quick_movement(request.user, {})
+            conv = _active_ai_conversation(request.user)
+            MensajeIA.objects.create(conversacion=conv, rol=MensajeIA.Rol.USER, contenido="Cancelar")
+            MensajeIA.objects.create(conversacion=conv, rol=MensajeIA.Rol.ASSISTANT, contenido=result["mensaje"])
             return JsonResponse(
                 {
                     "ok": True,

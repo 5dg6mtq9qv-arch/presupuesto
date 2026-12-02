@@ -69,18 +69,26 @@ def simulate_financial_scenario(user, arguments, *, context=None):
     extra_income = max(Decimal("0"), _decimal(arguments.get("ingreso_mensual_adicional")))
     spending_reduction = max(Decimal("0"), _decimal(arguments.get("reduccion_gasto_mensual")))
     extra_debt_payment = max(Decimal("0"), _decimal(arguments.get("pago_deuda_mensual_adicional")))
-    current_balance = _decimal(context.get("balance_de_caja_del_periodo"))
+    estimated_close = (context.get("cierre_estimado_mes_actual") or {}).get("balance_caja_estimado_cierre_mes")
+    current_balance = _decimal(estimated_close if estimated_close is not None else context.get("balance_de_caja_del_periodo"))
     current_debt = _decimal(context.get("saldo_total_de_deudas_activas"))
     monthly_improvement = extra_income + spending_reduction - extra_debt_payment
     cash_projection = current_balance + monthly_improvement
     debt_reduction = min(current_debt, extra_debt_payment * months)
+    highest_rate = _decimal((context.get("deudas_activas") or {}).get("deuda_mayor_costo", {}).get("tasa_interes_anual") if isinstance((context.get("deudas_activas") or {}).get("deuda_mayor_costo"), dict) else 0)
+    estimated_interest_saved = (
+        (debt_reduction * (highest_rate / Decimal("100")) * (Decimal(months) / Decimal("12")) / Decimal("2"))
+        if extra_debt_payment > 0 and highest_rate > 0
+        else Decimal("0")
+    )
     return {
         "supuestos": {
             "meses": months,
             "ingreso_mensual_adicional": _money(extra_income),
             "reduccion_gasto_mensual": _money(spending_reduction),
             "pago_deuda_mensual_adicional": _money(extra_debt_payment),
-            "sin_intereses_nuevos": True,
+            "tasa_interes_anual_referencia": f"{highest_rate:.2f}" if highest_rate > 0 else None,
+            "sin_intereses_nuevos": highest_rate <= 0,
         },
         "resultado": {
             "balance_mensual_actual": _money(current_balance),
@@ -88,9 +96,10 @@ def simulate_financial_scenario(user, arguments, *, context=None):
             "mejora_acumulada_de_caja": _money(monthly_improvement * months),
             "saldo_deuda_actual": _money(current_debt),
             "saldo_deuda_estimado_minimo": _money(max(Decimal("0"), current_debt - debt_reduction)),
+            "interes_estimado_ahorrado": _money(estimated_interest_saved) if highest_rate > 0 else None,
         },
         "confianza": context.get("perfil_comportamiento_financiero", {}).get("calidad", {}).get("nivel", "baja"),
-        "advertencia": "Simulación lineal orientativa: no incorpora intereses, inflación, variaciones de ingresos ni gastos imprevistos.",
+        "advertencia": "Simulación orientativa: no incorpora inflación, variaciones de ingresos ni gastos imprevistos.",
     }
 
 

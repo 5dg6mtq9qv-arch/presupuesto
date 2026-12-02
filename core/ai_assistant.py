@@ -411,6 +411,61 @@ def analyze_spending(user, arguments=None, *, today=None):
     else:
         confidence = "baja"
 
+    # Gastos hormiga del mes actual (gastos variables <= $15.00)
+    small_expenses_qs = current_month_qs.filter(recurrente__isnull=True, monto__lte=Decimal("15.00"))
+    small_count = small_expenses_qs.count()
+    small_total = small_expenses_qs.aggregate(total=Sum("monto"))["total"] or Decimal("0")
+    small_by_concept = {}
+    for row in small_expenses_qs.values("concepto", "monto"):
+        key = " ".join(str(row["concepto"] or "").split()).strip()
+        if not key:
+            continue
+        bucket = small_by_concept.setdefault(key.casefold(), {"concepto": key, "cantidad": 0, "total": Decimal("0")})
+        bucket["cantidad"] += 1
+        bucket["total"] += Decimal(row["monto"])
+    top_small = sorted(small_by_concept.values(), key=lambda x: (-x["total"], -x["cantidad"]))[:5]
+
+    # Posibles suscripciones ocultas (mismo concepto en >= 2 meses distintos sin recurrente activo)
+    active_rec_concepts = {
+        _normalize_text(c)
+        for c in MovimientoRecurrente.objects.filter(usuario=user, activo=True).values_list("concepto", flat=True)
+    }
+    recurring_candidates = {}
+    for row in expenses.filter(recurrente__isnull=True).values("concepto", "monto", "fecha"):
+        norm = _normalize_text(row["concepto"])
+        if not norm or norm in active_rec_concepts:
+            continue
+        entry = recurring_candidates.setdefault(norm, {"concepto": row["concepto"], "meses": set(), "montos": []})
+        entry["meses"].add((row["fecha"].year, row["fecha"].month))
+        entry["montos"].append(Decimal(row["monto"]))
+    suscripciones_posibles = []
+    for entry in recurring_candidates.values():
+        if len(entry["meses"]) >= 2:
+            avg_amt = sum(entry["montos"], Decimal("0")) / len(entry["montos"])
+            suscripciones_posibles.append(
+                {
+                    "concepto": entry["concepto"],
+                    "meses_detectados": len(entry["meses"]),
+                    "monto_promedio": _money(avg_amt),
+                }
+            )
+    suscripciones_posibles.sort(key=lambda x: (-x["meses_detectados"], -Decimal(x["monto_promedio"])))
+
+    next_month_income_avg = None
+    if len(forecast_sample) >= 2:
+        next_month_income_avg = sum((Decimal(row["ingresos"]) for row in forecast_sample), Decimal("0")) / len(forecast_sample)
+    next_month_debt_due = PagoDeuda.objects.filter(
+        deuda__usuario=user,
+        deuda__estado=Deuda.Estado.ACTIVA,
+        estado=PagoDeuda.Estado.PENDIENTE,
+        fecha__range=(next_month_start_date, _month_end(next_month_start_date)),
+    ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+    next_month_net = (
+        (next_month_income_avg - next_month_forecast - next_month_debt_due)
+        if next_month_income_avg is not None and next_month_forecast is not None
+        else None
+    )
+
     return {
         "fecha_corte": analysis_date.isoformat(),
         "comparacion_mensual": {
@@ -426,6 +481,16 @@ def analyze_spending(user, arguments=None, *, today=None):
             "registros": anomalies,
             "metodo": "Mediana y desviación absoluta mediana por categoría; requiere al menos 4 gastos históricos.",
         },
+        "gastos_hormiga_mes_actual": {
+            "criterio": "Gastos variables de hasta $15.00 en el mes actual.",
+            "cantidad": small_count,
+            "total": _money(small_total),
+            "principales": [
+                {"concepto": item["concepto"], "cantidad": item["cantidad"], "total": _money(item["total"])}
+                for item in top_small
+            ],
+        },
+        "posibles_suscripciones_no_registradas": suscripciones_posibles[:5],
         "proyecciones": {
             "gasto_estimado_cierre_mes_actual": _money(projected_current),
             "desglose_cierre_mes_actual": {
@@ -435,6 +500,9 @@ def analyze_spending(user, arguments=None, *, today=None):
             },
             "gasto_estimado_proximo_mes": _money(next_month_forecast) if next_month_forecast is not None else None,
             "gasto_recurrente_programado_proximo_mes": _money(next_month_recurring),
+            "ingreso_promedio_proximo_mes": _money(next_month_income_avg) if next_month_income_avg is not None else None,
+            "cuotas_deuda_proximo_mes": _money(next_month_debt_due),
+            "flujo_neto_estimado_proximo_mes": _money(next_month_net) if next_month_net is not None else None,
             "base_proximo_mes": "Promedio de hasta 3 meses completos recientes; el cierre actual separa recurrentes de ritmo variable.",
             "meses_completos_usados": len(forecast_sample) if next_month_forecast is not None else 0,
             "confianza": confidence,
@@ -2631,7 +2699,7 @@ def ask_financial_assistant(user, question, history=None):
     context = build_financial_context(user)
     today = timezone.localdate()
     system_prompt = (
-        f"Eres el asistente amigable de este gestor financiero. La fecha actual es {today.isoformat()}. "
+        "Eres el asistente amigable de este gestor financiero. Usa FECHA_ACTUAL indicada en el mensaje del usuario como fecha de hoy. "
         "Habla en español natural, cálido y de tú a tú. Responde saludos y conversación casual brevemente, y pregunta en qué puedes ayudar. "
         "Explica cómo usar el sistema basándote solo en GUIA_DEL_SISTEMA; si algo no aparece allí, dilo sin inventar. "
         "Para preguntas financieras, empieza con la respuesta concreta; evita sonar burocrático o repetir la pregunta. "
@@ -2681,16 +2749,16 @@ def ask_financial_assistant(user, question, history=None):
         f"\n\nGUIA_DEL_SISTEMA:\n{SYSTEM_HELP}"
     )
     messages = [{"role": "system", "content": system_prompt}]
-    for item in (history or [])[-10:]:
+    for item in (history or [])[-16:]:
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
             continue
-        content = str(item.get("content") or "").strip()[:1000]
+        content = str(item.get("content") or "").strip()[:2000]
         if content:
             messages.append({"role": item["role"], "content": content})
     messages.append(
         {
             "role": "user",
-            "content": f"ÚLTIMO_MENSAJE:\n{question}\n\nCONTEXTO_FINANCIERO:\n{json.dumps(context, ensure_ascii=False)}",
+            "content": f"FECHA_ACTUAL: {today.isoformat()}\nÚLTIMO_MENSAJE:\n{question}\n\nCONTEXTO_FINANCIERO:\n{json.dumps(context, ensure_ascii=False)}",
         }
     )
     interaction_id = uuid.uuid4()

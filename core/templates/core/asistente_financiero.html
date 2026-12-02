@@ -53,12 +53,28 @@
 </style>
 
 <div class="assistant-layout">
-  <section class="panel assistant-chat">
-    <div class="assistant-heading">
-      <span class="material-symbols-outlined">smart_toy</span>
-      <div>
-        <h2>Consulta tus finanzas</h2>
-        <p>Pregunta, consulta tus cifras o crea registros paso a paso.</p>
+  {{ mensajes_conversacion|json_script:"assistant-initial-messages" }}
+  <section class="panel assistant-chat" data-conversacion-id="{{ conversacion_activa.pk }}">
+    <div class="assistant-heading" style="justify-content:space-between; flex-wrap:wrap;">
+      <div style="display:flex; gap:12px; align-items:flex-start;">
+        <span class="material-symbols-outlined">smart_toy</span>
+        <div>
+          <h2>Consulta tus finanzas</h2>
+          <p>Pregunta, consulta tus cifras o crea registros paso a paso.</p>
+        </div>
+      </div>
+      <div style="display:flex; gap:.5rem; align-items:center; flex-wrap:wrap;">
+        {% if conversaciones_recientes|length > 1 %}
+          <select class="form-select form-select-sm" aria-label="Conversaciones recientes" style="max-width:210px;" onchange="if (this.value) window.location.href = '?chat=' + this.value;">
+            {% for conv in conversaciones_recientes %}
+              <option value="{{ conv.pk }}"{% if conv.pk == conversacion_activa.pk %} selected{% endif %}>{{ conv.titulo|truncatechars:34 }}</option>
+            {% endfor %}
+          </select>
+        {% endif %}
+        <form method="post" action="{% url 'asistente_financiero_nueva' %}" style="margin:0;">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-outline-secondary" title="Iniciar un hilo limpio">Nueva conversación</button>
+        </form>
       </div>
     </div>
 
@@ -171,7 +187,7 @@
     </section>
     <section class="panel assistant-privacy">
       <span class="material-symbols-outlined">shield_lock</span>
-      <span>Se envían tu pregunta, hasta diez mensajes recientes y el resumen financiero. Django consulta solo tus datos y el asistente únicamente crea un registro después de mostrarte el resumen y recibir tu confirmación. No se envían tu identidad, correos, comprobantes, notas ni credenciales.</span>
+      <span>Se envían tu pregunta, hasta dieciséis mensajes recientes y el resumen financiero. Django consulta solo tus datos y el asistente únicamente crea un registro después de mostrarte el resumen y recibir tu confirmación. No se envían tu identidad, correos, comprobantes, notas ni credenciales.</span>
     </section>
   </aside>
 </div>
@@ -186,6 +202,8 @@
     const submit = form?.querySelector('button[type="submit"]');
     if (!form || !question || !messages || !submit || question.disabled) return;
     const csrfToken = form.querySelector('input[name="csrfmiddlewaretoken"]').value;
+    const chatSection = document.querySelector(".assistant-chat");
+    let conversacionId = chatSection?.dataset.conversacionId || "";
     const history = [];
     const compactScreen = () => window.matchMedia("(max-width: 560px)").matches;
 
@@ -312,12 +330,29 @@
       }
     };
 
+    const initialMessagesNode = document.getElementById("assistant-initial-messages");
+    if (initialMessagesNode) {
+      try {
+        const savedMessages = JSON.parse(initialMessagesNode.textContent || "[]");
+        if (Array.isArray(savedMessages) && savedMessages.length) {
+          messages.innerHTML = "";
+          savedMessages.forEach(item => {
+            const role = item?.role === "user" ? "user" : "assistant";
+            const content = String(item?.content || "").trim();
+            if (!content) return;
+            addMessage(content, role === "user" ? "user" : "ai", item?.meta || {});
+            history.push({role, content});
+          });
+        }
+      } catch (_) {}
+    }
+
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const value = question.value.trim();
       if (!value || submit.disabled) return question.focus();
       addMessage(value, "user");
-      const requestHistory = history.slice(-10);
+      const requestHistory = history.slice(-16);
       history.push({role: "user", content: value});
       question.value = "";
       submit.disabled = true;
@@ -326,6 +361,7 @@
         const response = await sendQuestion({
           pregunta: value,
           historial: requestHistory,
+          conversacion_id: conversacionId || undefined,
           request_id: newRequestId(),
         });
         if (response.redirected && response.url.includes("/login")) throw new Error("Tu sesión expiró. Recarga la página e inicia sesión nuevamente.");
@@ -347,6 +383,10 @@
         }
         pending.remove();
         if (!response.ok || !data.ok) throw new Error(data.error || "No fue posible obtener una respuesta.");
+        if (data.conversacion_id) {
+          conversacionId = String(data.conversacion_id);
+          if (chatSection) chatSection.dataset.conversacionId = conversacionId;
+        }
         addMessage(data.respuesta, "ai", data);
         history.push({role: "assistant", content: data.respuesta});
       } catch (error) {

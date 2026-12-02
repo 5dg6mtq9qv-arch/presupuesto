@@ -18,6 +18,7 @@ urlpatterns = [
     path("analisis/gastos/", views.analisis_gastos, name="analisis_gastos"),
     path("analisis/ingresos/", views.analisis_ingresos, name="analisis_ingresos"),
     path("asistente/", views.asistente_financiero, name="asistente_financiero"),
+    path("asistente/nueva/", views.asistente_financiero_nueva, name="asistente_financiero_nueva"),
     path("asistente/preguntar/", views.asistente_financiero_preguntar, name="asistente_financiero_preguntar"),
     path("asistente/borrador/<str:accion>/", views.asistente_borrador_movimiento_accion, name="asistente_borrador_movimiento_accion"),
     path("asistente/objetivos/nuevo/", views.objetivo_financiero_crear, name="objetivo_financiero_crear"),
