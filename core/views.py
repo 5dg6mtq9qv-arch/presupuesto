@@ -6312,7 +6312,11 @@ def comprobante_confirmar(request, pk):
     if not draft or current_draft != draft or draft.expira_en <= timezone.now():
         messages.error(request, "Este borrador expiró o fue reemplazado. Revisa nuevamente el comprobante.")
         return redirect("comprobante_revisar", pk=pk)
-    result = confirm_quick_movement(request.user, {})
+    try:
+        result = confirm_quick_movement(request.user, {})
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("comprobante_revisar", pk=pk)
     if not result.get("creado"):
         messages.error(request, result.get("error", "No se pudo guardar el movimiento."))
         return redirect("comprobante_revisar", pk=pk)

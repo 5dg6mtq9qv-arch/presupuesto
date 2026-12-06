@@ -387,6 +387,28 @@ class ProductFeaturesTests(TestCase):
         self.assertRedirects(response, reverse("actividad_financiera"))
         self.assertEqual(MovimientoFinanciero.objects.filter(usuario=self.user, concepto="Almuerzo").count(), 1)
 
+    def test_receipt_income_confirmation_creates_movement(self):
+        image = BytesIO()
+        Image.new("RGB", (24, 24), "white").save(image, "JPEG")
+        self.client.post(
+            reverse("comprobante_nuevo"),
+            {"archivo": SimpleUploadedFile("ingreso.jpg", image.getvalue(), content_type="image/jpeg")},
+        )
+        capture = CapturaComprobante.objects.get(usuario=self.user)
+        category = self.user.categoria_set.filter(tipo=Categoria.Tipo.FINANZAS, parent__isnull=False).first()
+        account = self.user.cuentafinanciera_set.filter(activa=True).first()
+        review = self.client.post(
+            reverse("comprobante_revisar", args=[capture.pk]),
+            {"tipo": "ingreso", "monto": "10.00", "concepto": "Transferencia", "fecha": timezone.localdate(), "categoria": category.pk, "cuenta": account.pk, "metodo_pago": ""},
+        )
+        self.assertEqual(review.status_code, 200)
+        confirm = self.client.post(reverse("comprobante_confirmar", args=[capture.pk]))
+        self.assertRedirects(confirm, reverse("actividad_financiera"))
+        self.assertEqual(
+            MovimientoFinanciero.objects.filter(usuario=self.user, tipo=MovimientoFinanciero.Tipo.INGRESO, concepto="Transferencia").count(),
+            1,
+        )
+
     def test_receipt_ajax_keeps_user_in_app_and_returns_review_url(self):
         image = BytesIO()
         Image.new("RGB", (24, 24), "white").save(image, "JPEG")

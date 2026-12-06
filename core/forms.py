@@ -967,10 +967,14 @@ class MovimientoFinancieroForm(UserScopedModelForm):
         if tipo_efectivo == MovimientoFinanciero.Tipo.GASTO and es_credito and fecha and fecha_pago and fecha_pago < fecha:
             self.add_error("fecha_pago", "La fecha máxima de pago no puede ser anterior a la fecha de compra.")
         if not es_credito:
-            cleaned_data["fecha_pago"] = None
-            cleaned_data["acreedor_credito"] = None
-            cleaned_data["nuevo_acreedor_credito"] = ""
-            cleaned_data["numero_cuotas_credito"] = 1
+            if "fecha_pago" in self.fields:
+                cleaned_data["fecha_pago"] = None
+            if "acreedor_credito" in self.fields:
+                cleaned_data["acreedor_credito"] = None
+            if "nuevo_acreedor_credito" in self.fields:
+                cleaned_data["nuevo_acreedor_credito"] = ""
+            if "numero_cuotas_credito" in self.fields:
+                cleaned_data["numero_cuotas_credito"] = 1
         elif es_credito:
             cleaned_data["cuenta"] = None
 
@@ -994,8 +998,12 @@ class MovimientoFinancieroForm(UserScopedModelForm):
         )
         if es_credito:
             instance.cuenta = None
-        elif not instance.cuenta_id:
-            instance.cuenta = get_general_account(self.user)
+        else:
+            instance.fecha_pago = None
+            instance.acreedor_credito = None
+            instance.numero_cuotas_credito = 1
+            if not instance.cuenta_id:
+                instance.cuenta = get_general_account(self.user)
         if tipo_efectivo:
             instance.tipo = tipo_efectivo
         if commit:

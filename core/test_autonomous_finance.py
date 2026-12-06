@@ -353,9 +353,9 @@ class AutonomousFinanceTests(TestCase):
         self.assertEqual(latest.mensajes.count(), 0)
 
     def test_analyze_spending_detecta_gastos_hormiga_y_suscripciones_no_registradas(self):
-        cat_ocio = Categoria.objects.create(usuario=self.user, nombre="Ocio", tipo=Categoria.Tipo.GASTO)
-        cuenta = CuentaFinanciera.objects.create(usuario=self.user, nombre="Banco", tipo=CuentaFinanciera.Tipo.BANCO)
-        metodo = MetodoPago.objects.create(usuario=self.user, nombre="Débito")
+        cat_ocio = Categoria.objects.create(usuario=self.user, nombre="Ocio", tipo=Categoria.Tipo.FINANZAS)
+        cuenta = CuentaFinanciera.objects.create(usuario=self.user, nombre="Banco", saldo_inicial="3000.00")
+        metodo = MetodoPago.objects.create(usuario=self.user, nombre="Débito", tipo=MetodoPago.Tipo.DEBITO)
 
         MovimientoFinanciero.objects.create(
             usuario=self.user,
@@ -407,19 +407,19 @@ class AutonomousFinanceTests(TestCase):
     def test_simulador_calcula_interes_ahorrado_con_deuda_mayor_costo(self):
         ctx = {
             "periodo": {"anio": 2026, "mes": 10},
-            "balance_caja": "300.00",
+            "balance_de_caja_del_periodo": "300.00",
+            "saldo_total_de_deudas_activas": "1200.00",
             "cierre_estimado_mes_actual": {"balance_caja_estimado_cierre_mes": "450.00"},
             "deudas_activas": {
-                "saldo_total_pendiente": "1200.00",
                 "deuda_mayor_costo": {"tasa_interes_anual": "48.00"},
             },
             "objetivos_activos": [],
         }
         sim = simulate_financial_scenario(
             self.user,
-            {"pago_deuda_mensual_adicional": 100, "horizonte_meses": 6},
+            {"pago_deuda_mensual_adicional": 100, "meses": 6},
             context=ctx,
         )
-        self.assertEqual(sim["flujo_mensual_base_proyectado"], "450.00")
-        self.assertEqual(sim["tasa_interes_anual_referencia"], "48.00")
-        self.assertGreater(Decimal(sim["interes_estimado_ahorrado"]), Decimal("0.00"))
+        self.assertEqual(sim["resultado"]["balance_mensual_actual"], "450.00")
+        self.assertEqual(sim["supuestos"]["tasa_interes_anual_referencia"], "48.00")
+        self.assertGreater(Decimal(sim["resultado"]["interes_estimado_ahorrado"]), Decimal("0.00"))
