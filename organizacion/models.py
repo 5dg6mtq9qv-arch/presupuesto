@@ -114,6 +114,7 @@ class Tarea(models.Model):
     proyecto = models.ForeignKey(Proyecto, on_delete=models.SET_NULL, null=True, blank=True, related_name="tareas")
     etiquetas = models.ManyToManyField("core.Etiqueta", blank=True, related_name="tareas_organizacion")
     etiqueta_automatica = models.ForeignKey("core.Etiqueta", on_delete=models.SET_NULL, null=True, blank=True, related_name="tareas_automaticas_organizacion")
+    generar_etiqueta = models.BooleanField(default=False, verbose_name="Registrará gastos o ingresos (generar etiqueta)")
     recurrencia = models.ForeignKey(Recurrencia, on_delete=models.SET_NULL, null=True, blank=True, related_name="ocurrencias")
     titulo = models.CharField(max_length=180)
     descripcion = models.TextField(blank=True)

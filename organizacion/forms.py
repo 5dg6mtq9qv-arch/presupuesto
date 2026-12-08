@@ -43,8 +43,14 @@ class TareaForm(UserForm):
 
     class Meta:
         model = Tarea
-        fields = ["titulo", "descripcion", "inicio_planificado", "fin_planificado", "ingreso_estimado", "gasto_estimado"]
-        labels = {"inicio_planificado": "Fecha de inicio", "fin_planificado": "Fecha de fin", "ingreso_estimado": "Ingreso estimado ($)", "gasto_estimado": "Gasto estimado ($)"}
+        fields = ["titulo", "descripcion", "inicio_planificado", "fin_planificado", "generar_etiqueta", "ingreso_estimado", "gasto_estimado"]
+        labels = {
+            "inicio_planificado": "Fecha de inicio",
+            "fin_planificado": "Fecha de fin",
+            "generar_etiqueta": "Registrará gastos o ingresos (generar etiqueta)",
+            "ingreso_estimado": "Ingreso estimado ($)",
+            "gasto_estimado": "Gasto estimado ($)",
+        }
         widgets = {
             "descripcion": forms.Textarea(attrs={"rows": 3}),
             "inicio_planificado": forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local", "step": "60", "data-task-start": "true"}),
@@ -57,12 +63,24 @@ class TareaForm(UserForm):
             self.fields[name].input_formats = ["%Y-%m-%dT%H:%M"]
         for name in ("ingreso_estimado", "gasto_estimado"):
             self.fields[name].widget.attrs.update({"min": "0", "step": "0.01", "placeholder": "0.00"})
+        self.fields["generar_etiqueta"].help_text = "Si lo marcas, se creará una etiqueta con el nombre de la tarea para registrar ingresos o gastos. Si no, será una tarea simple."
         self.fields["ingreso_estimado"].help_text = "Opcional. Monto que esperas cobrar por este trabajo."
         self.fields["gasto_estimado"].help_text = "Opcional. Costo previsto para este trabajo."
+        if self.instance.pk and self.instance.etiqueta_automatica_id and not self.is_bound:
+            self.initial.setdefault("generar_etiqueta", True)
         if not self.is_bound and not self.instance.pk:
             start = timezone.localtime().replace(second=0, microsecond=0)
             self.initial.setdefault("inicio_planificado", start.strftime("%Y-%m-%dT%H:%M"))
             self.initial.setdefault("fin_planificado", (start + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("ingreso_estimado") is not None or cleaned_data.get("gasto_estimado") is not None:
+            cleaned_data["generar_etiqueta"] = True
+        elif not cleaned_data.get("generar_etiqueta"):
+            cleaned_data["ingreso_estimado"] = None
+            cleaned_data["gasto_estimado"] = None
+        return cleaned_data
 
 
 class RecurrenciaForm(UserForm):

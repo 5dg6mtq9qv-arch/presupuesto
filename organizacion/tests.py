@@ -38,7 +38,7 @@ class OrganizationTests(TestCase):
         self.assertNotIn("proyecto", form.fields["etiquetas"].help_text.lower())
 
     def test_task_finances_use_existing_shared_tag(self):
-        task = Tarea.objects.create(usuario=self.user, titulo="Curso")
+        task = Tarea.objects.create(usuario=self.user, titulo="Curso", generar_etiqueta=True)
         tag = sincronizar_etiqueta_tarea(task)
         income = MovimientoFinanciero.objects.create(usuario=self.user, tipo="ingreso", estado="confirmado", monto="100.00", fecha=timezone.localdate(), concepto="Reembolso")
         expense = MovimientoFinanciero.objects.create(usuario=self.user, tipo="gasto", estado="confirmado", monto="35.50", fecha=timezone.localdate(), concepto="Libro")
@@ -69,7 +69,8 @@ class OrganizationTests(TestCase):
         task = Tarea.objects.get()
         self.assertEqual(task.usuario, self.user)
         self.assertEqual(task.estado, Tarea.Estado.BANDEJA)
-        self.assertEqual(task.etiqueta_automatica.nombre, "Leer capítulo")
+        self.assertFalse(task.generar_etiqueta)
+        self.assertIsNone(task.etiqueta_automatica)
 
     def test_other_users_task_is_not_accessible(self):
         task = Tarea.objects.create(usuario=self.other, titulo="Privada")
@@ -102,10 +103,18 @@ class OrganizationTests(TestCase):
 
     def test_task_form_is_minimal_and_creates_named_tag(self):
         form = TareaForm(user=self.user)
-        self.assertEqual(list(form.fields), ["titulo", "descripcion", "inicio_planificado", "fin_planificado", "ingreso_estimado", "gasto_estimado"])
-        response = self.client.post(reverse("organizacion:tarea_create"), {"titulo": "Electrónica", "descripcion": "Práctica"})
+        self.assertEqual(list(form.fields), ["titulo", "descripcion", "inicio_planificado", "fin_planificado", "generar_etiqueta", "ingreso_estimado", "gasto_estimado"])
+        simple_resp = self.client.post(reverse("organizacion:tarea_create"), {"titulo": "Recordatorio simple", "descripcion": "Sin gastos"})
+        self.assertEqual(simple_resp.status_code, 302)
+        simple_task = Tarea.objects.get(titulo="Recordatorio simple")
+        self.assertFalse(simple_task.generar_etiqueta)
+        self.assertIsNone(simple_task.etiqueta_automatica)
+        self.assertEqual(simple_task.etiquetas.count(), 0)
+
+        response = self.client.post(reverse("organizacion:tarea_create"), {"titulo": "Electrónica", "descripcion": "Práctica", "generar_etiqueta": "on"})
         self.assertEqual(response.status_code, 302)
-        task = Tarea.objects.get()
+        task = Tarea.objects.get(titulo="Electrónica")
+        self.assertTrue(task.generar_etiqueta)
         self.assertEqual(task.etiqueta_automatica.nombre, "Electrónica")
         self.assertEqual(list(task.etiquetas.values_list("nombre", flat=True)), ["Electrónica"])
 
@@ -135,7 +144,7 @@ class OrganizationTests(TestCase):
         self.assertEqual(response.context["estimated_balance"], Decimal("60.00"))
 
     def test_board_reports_only_confirmed_related_movements(self):
-        task = Tarea.objects.create(usuario=self.user, titulo="Trabajo")
+        task = Tarea.objects.create(usuario=self.user, titulo="Trabajo", generar_etiqueta=True)
         tag = sincronizar_etiqueta_tarea(task)
         income = MovimientoFinanciero.objects.create(usuario=self.user, tipo="ingreso", estado="confirmado", monto="90.00", fecha=timezone.localdate(), concepto="Cobro")
         pending = MovimientoFinanciero.objects.create(usuario=self.user, tipo="ingreso", estado="pendiente", monto="40.00", fecha=timezone.localdate(), concepto="Pendiente")
@@ -150,8 +159,8 @@ class OrganizationTests(TestCase):
         self.assertEqual(response.context["columns"][0]["tasks"][0].gastos_reales, Decimal("0"))
 
     def test_board_counts_shared_movement_once_in_summary(self):
-        first = Tarea.objects.create(usuario=self.user, titulo="Trabajo A")
-        second = Tarea.objects.create(usuario=self.user, titulo="Trabajo B")
+        first = Tarea.objects.create(usuario=self.user, titulo="Trabajo A", generar_etiqueta=True)
+        second = Tarea.objects.create(usuario=self.user, titulo="Trabajo B", generar_etiqueta=True)
         first_tag = sincronizar_etiqueta_tarea(first)
         second_tag = sincronizar_etiqueta_tarea(second)
         expense = MovimientoFinanciero.objects.create(usuario=self.user, tipo="gasto", estado="confirmado", monto="12.50", fecha=timezone.localdate(), concepto="Compartido")

@@ -30,8 +30,18 @@ def sincronizar_etiqueta_proyecto(proyecto):
 
 
 @transaction.atomic
-def sincronizar_etiqueta_tarea(tarea):
-    """Mantiene una única etiqueta automática con el nombre de la tarea."""
+def sincronizar_etiqueta_tarea(tarea, *, generar_etiqueta=None):
+    """Mantiene una única etiqueta automática cuando la tarea registra finanzas."""
+    should_generate = tarea.generar_etiqueta if generar_etiqueta is None else bool(generar_etiqueta)
+    if not should_generate and (tarea.ingreso_estimado is not None or tarea.gasto_estimado is not None):
+        should_generate = True
+    tarea.fecha_planificada = timezone.localtime(tarea.inicio_planificado).date() if tarea.inicio_planificado else None
+    tarea.fecha_limite = tarea.fin_planificado
+    if not should_generate:
+        tarea.etiqueta_automatica = None
+        tarea.save(update_fields=["etiqueta_automatica", "fecha_planificada", "fecha_limite", "actualizada"])
+        tarea.etiquetas.clear()
+        return None
     name = tarea.titulo.strip()
     current = tarea.etiqueta_automatica
     tag = Etiqueta.objects.filter(usuario=tarea.usuario, nombre__iexact=name).first()
@@ -43,8 +53,6 @@ def sincronizar_etiqueta_tarea(tarea):
         tag = Etiqueta.objects.create(usuario=tarea.usuario, nombre=name, color="#2563eb")
     if tarea.etiqueta_automatica_id != tag.pk:
         tarea.etiqueta_automatica = tag
-    tarea.fecha_planificada = timezone.localtime(tarea.inicio_planificado).date() if tarea.inicio_planificado else None
-    tarea.fecha_limite = tarea.fin_planificado
     tarea.save(update_fields=["etiqueta_automatica", "fecha_planificada", "fecha_limite", "actualizada"])
     tarea.etiquetas.set([tag])
     return tag
