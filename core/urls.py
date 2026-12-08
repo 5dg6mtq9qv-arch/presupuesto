@@ -12,6 +12,7 @@ urlpatterns = [
     path("panel/", views.dashboard, name="dashboard"),
     path("registro/", views.registro, name="registro"),
     path("registro/solicitud-enviada/", views.registro_solicitado, name="registro_solicitado"),
+    path("privacidad/", views.politica_privacidad, name="politica_privacidad"),
     path("bienvenida/completar/", views.onboarding_bienvenida_completar, name="onboarding_bienvenida_completar"),
     path("contacto/", views.contacto, name="contacto"),
     path("analisis/", views.analisis_financiero, name="analisis_financiero"),

@@ -154,6 +154,7 @@ from .telegram_config import (
 User = get_user_model()
 logger = logging.getLogger(__name__)
 REGISTRATION_DECISION_SALT = "taskbudget.registration-decision"
+PRIVACY_POLICY_VERSION = "2026-12"
 AI_REQUEST_CACHE_SECONDS = 300
 AI_REQUEST_PROCESSING_SECONDS = 40
 
@@ -1512,11 +1513,24 @@ def registro(request):
             user = form.save(commit=False)
             user.is_active = False
             user.save()
-            solicitud = SolicitudRegistro.objects.create(usuario=user)
+            solicitud = SolicitudRegistro.objects.create(
+                usuario=user,
+                acepto_privacidad=True,
+                fecha_aceptacion_privacidad=timezone.now(),
+                version_privacidad=PRIVACY_POLICY_VERSION,
+            )
         _enviar_solicitud_registro_a_administrador(request, solicitud)
         return redirect("registro_solicitado")
 
     return render(request, "registration/registro.html", {"form": form})
+
+
+def politica_privacidad(request):
+    return render(
+        request,
+        "registration/privacidad.html",
+        {"version_privacidad": PRIVACY_POLICY_VERSION},
+    )
 
 
 def registro_solicitado(request):

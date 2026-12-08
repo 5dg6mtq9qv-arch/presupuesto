@@ -125,6 +125,7 @@ class PrimerUsoTests(TestCase):
                 "email": "ana@example.com",
                 "password1": "Clave-segura-2026!",
                 "password2": "Clave-segura-2026!",
+                "acepto_privacidad": "on",
             },
         )
 
@@ -132,12 +133,13 @@ class PrimerUsoTests(TestCase):
         self.assertRedirects(response, reverse("registro_solicitado"))
         self.assertFalse(user.is_active)
         self.assertNotIn("_auth_user_id", self.client.session)
-        self.assertTrue(
-            SolicitudRegistro.objects.filter(
-                usuario=user,
-                estado=SolicitudRegistro.Estado.PENDIENTE,
-            ).exists()
+        solicitud = SolicitudRegistro.objects.get(
+            usuario=user,
+            estado=SolicitudRegistro.Estado.PENDIENTE,
         )
+        self.assertTrue(solicitud.acepto_privacidad)
+        self.assertIsNotNone(solicitud.fecha_aceptacion_privacidad)
+        self.assertTrue(bool(solicitud.version_privacidad))
         self.assertFalse(CuentaFinanciera.objects.filter(usuario=user).exists())
 
         login_response = self.client.post(
@@ -146,6 +148,26 @@ class PrimerUsoTests(TestCase):
         )
         self.assertEqual(login_response.status_code, 200)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_registro_requiere_aceptar_privacidad_y_pagina_es_publica(self):
+        priv_resp = self.client.get(reverse("politica_privacidad"))
+        self.assertEqual(priv_resp.status_code, 200)
+        self.assertContains(priv_resp, "Acuerdo de Privacidad, Confidencialidad y Términos de Uso")
+
+        response = self.client.post(
+            reverse("registro"),
+            {
+                "username": "sin_consentimiento",
+                "first_name": "Ana",
+                "last_name": "Pérez",
+                "email": "sinconsent@example.com",
+                "password1": "Clave-segura-2026!",
+                "password2": "Clave-segura-2026!",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Debes aceptar el Acuerdo de Privacidad")
+        self.assertFalse(get_user_model().objects.filter(username="sin_consentimiento").exists())
 
     def test_bienvenida_requiere_autenticacion(self):
         response = self.client.post(reverse("onboarding_bienvenida_completar"))
@@ -207,6 +229,7 @@ class PrimerUsoTests(TestCase):
                 "email": "PERSONA@example.com",
                 "password1": "Clave-segura-2026!",
                 "password2": "Clave-segura-2026!",
+                "acepto_privacidad": "on",
             },
         )
 
@@ -228,6 +251,7 @@ class PrimerUsoTests(TestCase):
                 "email": "sofia@example.com",
                 "password1": "Clave-segura-2026!",
                 "password2": "Clave-segura-2026!",
+                "acepto_privacidad": "on",
             },
         )
 
@@ -373,6 +397,7 @@ class AutorizacionRegistroTests(TestCase):
                 "email": "mario@example.com",
                 "password1": "Clave-segura-2026!",
                 "password2": "Clave-segura-2026!",
+                "acepto_privacidad": "on",
             },
         )
         self.assertRedirects(response, reverse("registro_solicitado"))
@@ -636,6 +661,7 @@ class ConfiguracionTelegramTests(TestCase):
                 "email": "sofia-telegram@example.com",
                 "password1": "Clave-segura-2026!",
                 "password2": "Clave-segura-2026!",
+                "acepto_privacidad": "on",
             },
         )
 
@@ -664,6 +690,7 @@ class ConfiguracionTelegramTests(TestCase):
                     "email": "mario-sin-correo@example.com",
                     "password1": "Clave-segura-2026!",
                     "password2": "Clave-segura-2026!",
+                    "acepto_privacidad": "on",
                 },
             )
 

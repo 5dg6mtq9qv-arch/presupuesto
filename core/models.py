@@ -86,6 +86,9 @@ class SolicitudRegistro(models.Model):
         default=Estado.PENDIENTE,
     )
     solicitada_en = models.DateTimeField(auto_now_add=True)
+    acepto_privacidad = models.BooleanField(default=False)
+    fecha_aceptacion_privacidad = models.DateTimeField(null=True, blank=True)
+    version_privacidad = models.CharField(max_length=20, blank=True)
     resuelta_en = models.DateTimeField(null=True, blank=True)
     resuelta_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,

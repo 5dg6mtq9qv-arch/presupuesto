@@ -37,6 +37,12 @@
     .field-error { display:flex; align-items:center; gap:5px; color:var(--danger); font-size:12px; font-weight:650; }
     .field-error .material-symbols-outlined { font-size:15px; }
     .has-error input { border-color:#f87171; }
+    .consent-box { display:grid; gap:6px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:#f8fafc; }
+    .consent-box.has-error { border-color:#f87171; background:#fff7f7; }
+    .consent-label { display:flex; align-items:flex-start; gap:10px; cursor:pointer; font-size:13px; font-weight:500; color:#273244; line-height:1.45; }
+    .consent-label input[type="checkbox"] { width:18px; height:18px; min-height:18px; flex:none; margin-top:2px; padding:0; accent-color:var(--primary); cursor:pointer; }
+    .consent-label a { color:var(--primary-dark); font-weight:700; text-decoration:none; }
+    .consent-label a:hover { text-decoration:underline; }
     .actions { display:grid; gap:13px; margin-top:2px; }
     .btn { min-height:47px; border:1px solid var(--primary); border-radius:10px; background:var(--primary); color:#fff; cursor:pointer; font:700 14px Inter, sans-serif; transition:background .15s, transform .15s; }
     .btn:hover { background:var(--primary-dark); transform:translateY(-1px); }
@@ -106,6 +112,13 @@
           <label for="{{ form.password2.id_for_label }}">Confirmar contraseña <span class="required-mark">*</span></label>
           {{ form.password2 }}
           {% for error in form.password2.errors %}<div class="field-error"><span class="material-symbols-outlined">error</span>{{ error }}</div>{% endfor %}
+        </div>
+        <div class="consent-box{% if form.acepto_privacidad.errors %} has-error{% endif %}">
+          <label class="consent-label" for="{{ form.acepto_privacidad.id_for_label }}">
+            {{ form.acepto_privacidad }}
+            <span>He leído y acepto el <a href="{% url 'politica_privacidad' %}" target="_blank" rel="noopener">Acuerdo de Privacidad, Confidencialidad y Términos de Uso</a>. <span class="required-mark">*</span></span>
+          </label>
+          {% for error in form.acepto_privacidad.errors %}<div class="field-error"><span class="material-symbols-outlined">error</span>{{ error }}</div>{% endfor %}
         </div>
         <div class="actions">
           <button class="btn" type="submit">Enviar solicitud</button>

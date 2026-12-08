@@ -585,6 +585,14 @@ class UsuarioCreateForm(BootstrapFormMixin, forms.ModelForm):
 
 
 class RegistroUsuarioForm(BootstrapFormMixin, UserCreationForm):
+    acepto_privacidad = forms.BooleanField(
+        required=True,
+        label="Acepto el Acuerdo de Privacidad, Confidencialidad y Términos de Uso.",
+        error_messages={
+            "required": "Debes aceptar el Acuerdo de Privacidad, Confidencialidad y Términos de Uso para continuar."
+        },
+    )
+
     class Meta(UserCreationForm.Meta):
         model = User
         fields = ("username", "first_name", "last_name", "email")

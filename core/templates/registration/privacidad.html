@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacidad y Confidencialidad · Finanzas Claras</title>
+  <link rel="icon" href="/static/core/branding/finanzas-claras-icon.png" type="image/png">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..24,400,0,0">
+  <style>
+    :root { --bg:#f4f7f9; --surface:#fff; --text:#17212f; --muted:#64748b; --line:#dbe3ea; --primary:#0eaa9b; --primary-dark:#078b7f; --primary-soft:#e9faf7; }
+    * { box-sizing:border-box; }
+    body { min-height:100vh; margin:0; padding:36px 18px; background:radial-gradient(circle at top, #fff 0, var(--bg) 42%); color:var(--text); font:14px/1.6 Inter, sans-serif; }
+    .box { width:min(100%, 760px); margin:0 auto; }
+    .brand { display:flex; align-items:center; justify-content:center; margin-bottom:22px; text-decoration:none; }
+    .brand img { display:block; width:min(100%, 260px); height:auto; }
+    .panel { padding:34px 38px 30px; border:1px solid var(--line); border-radius:18px; background:var(--surface); box-shadow:0 22px 55px rgba(15,23,42,.09); }
+    .badge-top { display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px; background:var(--primary-soft); color:var(--primary-dark); font-size:12px; font-weight:700; margin-bottom:12px; }
+    h1 { margin:0 0 6px; font-size:25px; line-height:1.25; }
+    .meta { color:var(--muted); font-size:12.5px; margin:0 0 22px; }
+    h2 { margin:20px 0 6px; font-size:16px; color:#0f172a; }
+    p, li { color:#334155; margin:0 0 10px; }
+    ul { padding-left:20px; margin:0 0 12px; }
+    .actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:26px; padding-top:18px; border-top:1px solid var(--line); }
+    .btn { display:inline-flex; align-items:center; justify-content:center; min-height:42px; padding:0 18px; border-radius:10px; font-weight:700; text-decoration:none; border:1px solid var(--primary); background:var(--primary); color:#fff; }
+    .btn:hover { background:var(--primary-dark); }
+    .btn-secondary { background:#fff; color:var(--text); border-color:#cbd5e1; }
+    .btn-secondary:hover { background:#f8fafc; }
+    @media(max-width:640px) { body { padding:22px 12px; } .panel { padding:24px 18px; } }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <a class="brand" href="{% url 'login' %}"><img src="/static/core/branding/finanzas-claras-logo.png" alt="Finanzas Claras"></a>
+    <section class="panel">
+      <div class="badge-top"><span class="material-symbols-outlined" style="font-size:16px;">shield_lock</span> Confidencialidad y uso responsable</div>
+      <h1>Acuerdo de Privacidad, Confidencialidad y Términos de Uso</h1>
+      <p class="meta">Versión vigente: {{ version_privacidad }}</p>
+
+      <h2>1. Confidencialidad y propiedad de tu información</h2>
+      <p>Toda la información financiera y personal que registres en Finanzas Claras (ingresos, gastos, cuentas, deudas, presupuestos, comprobantes y tareas) te pertenece exclusivamente. Tus datos <strong>no se venden, alquilan ni comparten</strong> con terceros, anunciantes ni entidades externas.</p>
+
+      <h2>2. Aislamiento entre cuentas y acceso administrativo</h2>
+      <p>Cada usuario opera en un espacio aislado dentro de la aplicación: ningún otro usuario puede consultar ni modificar tus registros. La administración técnica de la plataforma se compromete a mantener estricta confidencialidad y a no revisar el contenido financiero de tu cuenta, salvo cuando tú solicites soporte técnico expresamente o por mantenimiento indispensable de seguridad e integridad del servicio.</p>
+
+      <h2>3. Uso opcional de Inteligencia Artificial y notificaciones</h2>
+      <ul>
+        <li>Si utilizas el asistente de IA, únicamente se envían resúmenes agregados y tu consulta; nunca se envían credenciales, contraseñas ni datos de contacto.</li>
+        <li>Si conectas Telegram o habilitas recordatorios de tareas, solo se envían los avisos relacionados con tus propias tareas y vencimientos.</li>
+      </ul>
+
+      <h2>4. Alcance y responsabilidad (deslinde)</h2>
+      <p>Finanzas Claras es una herramienta de organización y control personal. Los cálculos, proyecciones y recomendaciones automáticas tienen carácter meramente informativo y <strong>no constituyen asesoría financiera, contable, tributaria ni legal</strong>. Las decisiones económicas que tomes son de tu exclusiva responsabilidad.</p>
+
+      <h2>5. Exportación y eliminación de datos</h2>
+      <p>Puedes exportar tus reportes financieros en CSV o PDF desde la aplicación en cualquier momento, así como solicitar la desactivación o eliminación definitiva de tu cuenta y sus datos asociados.</p>
+
+      <div class="actions">
+        <a class="btn" href="{% url 'registro' %}">Volver al registro</a>
+        <a class="btn btn-secondary" href="{% url 'login' %}">Ir a iniciar sesión</a>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
