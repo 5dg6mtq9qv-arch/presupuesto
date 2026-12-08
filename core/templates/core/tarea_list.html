@@ -11,9 +11,14 @@
   @media(max-width:600px){.kanban{grid-template-columns:repeat(4,84vw);gap:10px;max-width:100%;overscroll-behavior-x:contain}.kanban-column{min-width:0}.mobile-drag-hint{display:block;color:#64748b;font-size:13px;margin:0 0 8px}}
 </style>
 <div class="actions">
-  <div class="d-flex align-items-center gap-2 text-muted">
+  <div class="d-flex flex-wrap align-items-center gap-2 text-muted">
     <span class="badge rounded-pill text-bg-light border">Tablero</span>
     <span>Organización visual de tareas</span>
+    {% if not telegram_resuelto and telegram_connect_url %}
+      <a class="btn btn-sm btn-outline-primary" href="{% url 'perfil_update' %}">
+        Conectar avisos por Telegram
+      </a>
+    {% endif %}
   </div>
   <a class="btn btn-primary btn-icon shadow-sm" href="{% url 'tarea_create' %}" title="Nueva tarea" aria-label="Nueva tarea">
     <span class="material-symbols-outlined">add</span>

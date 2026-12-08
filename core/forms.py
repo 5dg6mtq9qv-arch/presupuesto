@@ -688,12 +688,11 @@ class PerfilCuentaForm(BootstrapFormMixin, forms.ModelForm):
 class PerfilUsuarioForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = PerfilUsuario
-        fields = ["imagen", "telefono", "recibir_recordatorios_telegram", "telegram_chat_id"]
+        fields = ["imagen", "telefono", "recibir_recordatorios_telegram"]
         labels = {
             "imagen": "Imagen",
             "telefono": "Teléfono",
-            "recibir_recordatorios_telegram": "Recordatorios de tareas por Telegram",
-            "telegram_chat_id": "Chat ID de Telegram",
+            "recibir_recordatorios_telegram": "Recibir recordatorios de tareas (Telegram o correo)",
         }
         widgets = {
             "imagen": forms.ClearableFileInput(attrs={"accept": "image/*"}),

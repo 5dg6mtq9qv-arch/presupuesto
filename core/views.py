@@ -143,8 +143,11 @@ from .amortization_import import AmortizationImportError, parse_amortization_fil
 from .receipt_capture import analyze_receipt, receipt_error_for_display
 from .telegram_config import (
     TelegramError,
+    get_telegram_connect_url,
     get_telegram_runtime_config,
+    resolve_user_telegram_config,
     send_telegram_message,
+    sync_telegram_links,
     test_telegram_token,
 )
 
@@ -1635,6 +1638,10 @@ def perfil_update(request):
         cuenta_form = PerfilCuentaForm(instance=request.user)
         perfil_form = PerfilUsuarioForm(instance=perfil)
 
+    telegram_conectado = bool(perfil.telegram_chat_id.strip())
+    telegram_resuelto = bool(resolve_user_telegram_config(request.user))
+    telegram_connect_url = "" if telegram_conectado else get_telegram_connect_url(request.user)
+
     return render(
         request,
         "core/perfil_form.html",
@@ -1642,8 +1649,39 @@ def perfil_update(request):
             "cuenta_form": cuenta_form,
             "perfil_form": perfil_form,
             "perfil": perfil,
+            "telegram_conectado": telegram_conectado,
+            "telegram_resuelto": telegram_resuelto,
+            "telegram_connect_url": telegram_connect_url,
         },
     )
+
+
+@login_required
+@require_POST
+def perfil_telegram_verificar(request):
+    perfil, _ = PerfilUsuario.objects.get_or_create(usuario=request.user)
+    try:
+        sync_telegram_links()
+    except TelegramError as exc:
+        messages.error(request, f"No se pudo verificar Telegram en este momento: {exc}")
+        return redirect("perfil_update")
+    perfil.refresh_from_db()
+    if perfil.telegram_chat_id.strip():
+        messages.success(request, "Telegram conectado. Ya recibirás tus recordatorios por este medio.")
+    else:
+        messages.info(request, "Aún no detectamos el comando /start en Telegram. Abre el enlace, toca Iniciar y vuelve a verificar.")
+    return redirect("perfil_update")
+
+
+@login_required
+@require_POST
+def perfil_telegram_desconectar(request):
+    perfil, _ = PerfilUsuario.objects.get_or_create(usuario=request.user)
+    perfil.telegram_chat_id = ""
+    perfil.telegram_link_token = ""
+    perfil.save(update_fields=["telegram_chat_id", "telegram_link_token", "actualizado"])
+    messages.info(request, "Se desconectó tu Telegram personal. Si tienes correo registrado, los avisos seguirán llegando allí.")
+    return redirect("perfil_update")
 
 
 @login_required
@@ -4508,6 +4546,8 @@ def tarea_list(request):
             "items": tareas.filter(estado=Tarea.Estado.CANCELADA),
         },
     ]
+    telegram_resuelto = bool(resolve_user_telegram_config(request.user))
+    telegram_connect_url = "" if telegram_resuelto else get_telegram_connect_url(request.user)
     return render(
         request,
         "core/tarea_list.html",
@@ -4516,6 +4556,8 @@ def tarea_list(request):
             "tareas": tareas,
             "categorias": categorias,
             "filters": {"q": q, "estado": estado_filter, "categoria": categoria_id},
+            "telegram_resuelto": telegram_resuelto,
+            "telegram_connect_url": telegram_connect_url,
         },
     )
 

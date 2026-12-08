@@ -1096,6 +1096,25 @@ def _format_task_summary_line(tarea):
     return f"• {tarea.titulo}{hora_txt}{prio_txt}"
 
 
+def _send_task_alert(user, subject, message, *, user_config, send_telegram_fn):
+    from django.conf import settings
+    from django.core.mail import send_mail
+
+    if user_config:
+        return ("telegram", bool(send_telegram_fn(message, config=user_config)))
+    email = (getattr(user, "email", "") or "").strip()
+    if email:
+        sent = send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+        return ("email", bool(sent))
+    return (None, False)
+
+
 def enviar_recordatorios_tareas_telegram(
     *,
     ahora=None,
@@ -1106,17 +1125,22 @@ def enviar_recordatorios_tareas_telegram(
     solo_previos=False,
     dry_run=False,
 ):
-    """Envía por Telegram el resumen matutino de tareas y los avisos previos a hora_programada."""
+    """Sincroniza enlaces de Telegram y envía resumen matutino y avisos previos por Telegram o correo."""
     from .telegram_config import (
         TelegramError,
         get_telegram_runtime_config,
         resolve_user_telegram_config,
         send_telegram_message,
+        sync_telegram_links,
     )
 
     config = get_telegram_runtime_config()
-    if not config.enabled or not config.token:
-        return {"resumenes_enviados": 0, "recordatorios_enviados": 0, "errores": 0}
+    vinculados_telegram = 0
+    if not dry_run and config.enabled and config.token:
+        try:
+            vinculados_telegram = sync_telegram_links(config=config)
+        except TelegramError:
+            pass
 
     ahora = timezone.localtime(ahora) if ahora else timezone.localtime()
     hoy = ahora.date()
@@ -1132,15 +1156,19 @@ def enviar_recordatorios_tareas_telegram(
 
     resumenes_enviados = 0
     recordatorios_enviados = 0
+    correos_enviados = 0
     errores = 0
 
     for user in usuarios:
+        perfil, _ = PerfilUsuario.objects.get_or_create(usuario=user)
+        if not perfil.recibir_recordatorios_telegram:
+            continue
         user_config = resolve_user_telegram_config(user, config=config)
-        if not user_config:
+        has_email = bool((user.email or "").strip())
+        if not user_config and not has_email:
             continue
 
         if not solo_previos and ahora.time() >= resume_time:
-            perfil, _ = PerfilUsuario.objects.get_or_create(usuario=user)
             if perfil.ultimo_resumen_tareas_telegram != hoy:
                 pendientes = list(
                     Tarea.objects.filter(
@@ -1168,11 +1196,20 @@ def enviar_recordatorios_tareas_telegram(
                         resumenes_enviados += 1
                     else:
                         try:
-                            if send_telegram_message(message, config=user_config):
+                            channel, ok = _send_task_alert(
+                                user,
+                                f"Tareas pendientes ({hoy:%d/%m/%Y})",
+                                message,
+                                user_config=user_config,
+                                send_telegram_fn=send_telegram_message,
+                            )
+                            if ok:
                                 perfil.ultimo_resumen_tareas_telegram = hoy
                                 perfil.save(update_fields=["ultimo_resumen_tareas_telegram", "actualizado"])
                                 resumenes_enviados += 1
-                        except TelegramError:
+                                if channel == "email":
+                                    correos_enviados += 1
+                        except (TelegramError, Exception):
                             errores += 1
 
         if not solo_resumen:
@@ -1208,15 +1245,26 @@ def enviar_recordatorios_tareas_telegram(
                     recordatorios_enviados += 1
                 else:
                     try:
-                        if send_telegram_message(message, config=user_config):
+                        channel, ok = _send_task_alert(
+                            user,
+                            f"Recordatorio: {tarea.titulo}",
+                            message,
+                            user_config=user_config,
+                            send_telegram_fn=send_telegram_message,
+                        )
+                        if ok:
                             tarea.recordatorio_previo_enviado_en = ahora
                             tarea.save(update_fields=["recordatorio_previo_enviado_en", "actualizado"])
                             recordatorios_enviados += 1
-                    except TelegramError:
+                            if channel == "email":
+                                correos_enviados += 1
+                    except (TelegramError, Exception):
                         errores += 1
 
     return {
+        "vinculados_telegram": vinculados_telegram,
         "resumenes_enviados": resumenes_enviados,
         "recordatorios_enviados": recordatorios_enviados,
+        "correos_enviados": correos_enviados,
         "errores": errores,
     }

@@ -2,13 +2,15 @@ from datetime import date, datetime, time
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from .models import ConfiguracionTelegram, Notificacion, PerfilUsuario, Tarea
 from .services import enviar_recordatorios_tareas_telegram, generar_notificaciones_usuario
+from .telegram_config import get_telegram_connect_url, sync_telegram_links
 
 
 class TaskTelegramRemindersTests(TestCase):
@@ -152,3 +154,77 @@ class TaskTelegramRemindersTests(TestCase):
     def test_management_command_runs_cleanly(self, mocked_send):
         call_command("enviar_recordatorios_tareas", "--dry-run", "--usuario", self.user.username)
         mocked_send.assert_not_called()
+
+    @patch("core.telegram_config._telegram_api_call")
+    def test_regular_user_one_click_telegram_link_and_verify(self, mocked_api):
+        regular = get_user_model().objects.create_user(
+            username="ana_user",
+            email="ana@example.com",
+            password="secret",
+        )
+        perfil, _ = PerfilUsuario.objects.get_or_create(usuario=regular)
+
+        def api_side_effect(config, method, payload=None):
+            if method == "getMe":
+                return {"username": "taskbudget_bot"}
+            if method == "getUpdates":
+                return [
+                    {
+                        "update_id": 501,
+                        "message": {
+                            "text": f"/start {perfil.telegram_link_token}",
+                            "chat": {"id": 99887766},
+                        },
+                    }
+                ]
+            if method == "sendMessage":
+                return {"message_id": 1}
+            return {}
+
+        mocked_api.side_effect = api_side_effect
+        url = get_telegram_connect_url(regular)
+        perfil.refresh_from_db()
+        self.assertEqual(url, f"https://t.me/taskbudget_bot?start={perfil.telegram_link_token}")
+
+        self.client.force_login(regular)
+        verify_resp = self.client.post(reverse("perfil_telegram_verificar"))
+        self.assertEqual(verify_resp.status_code, 302)
+
+        perfil.refresh_from_db()
+        self.assertEqual(perfil.telegram_chat_id, "99887766")
+        self.assertEqual(perfil.telegram_link_token, "")
+        self.tg.refresh_from_db()
+        self.assertEqual(self.tg.last_update_id, 501)
+
+        disconnect_resp = self.client.post(reverse("perfil_telegram_desconectar"))
+        self.assertEqual(disconnect_resp.status_code, 302)
+        perfil.refresh_from_db()
+        self.assertEqual(perfil.telegram_chat_id, "")
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    @patch("core.telegram_config.sync_telegram_links", return_value=0)
+    def test_regular_user_without_telegram_receives_email_fallback(self, _mocked_sync):
+        regular = get_user_model().objects.create_user(
+            username="carlos_user",
+            email="carlos@example.com",
+            password="secret",
+        )
+        tz = timezone.get_current_timezone()
+        hoy = date(2026, 12, 8)
+        Tarea.objects.create(
+            usuario=regular,
+            titulo="Pagar arriendo",
+            fecha=hoy,
+            hora_programada=time(10, 0),
+            recordatorio_minutos_antes=15,
+        )
+
+        # 09:46 -> dispara resumen diario + aviso de 15 min antes por correo
+        now = timezone.make_aware(datetime(2026, 12, 8, 9, 46), tz)
+        res = enviar_recordatorios_tareas_telegram(ahora=now, usuario=regular)
+        self.assertEqual(res["resumenes_enviados"], 1)
+        self.assertEqual(res["recordatorios_enviados"], 1)
+        self.assertEqual(res["correos_enviados"], 2)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[0].to, ["carlos@example.com"])
+        self.assertIn("Pagar arriendo", mail.outbox[0].body)

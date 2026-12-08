@@ -1,3 +1,4 @@
+import secrets
 import uuid
 
 from django.db import models
@@ -41,11 +42,23 @@ class PerfilUsuario(models.Model):
     )
     recibir_recordatorios_telegram = models.BooleanField(
         default=True,
-        verbose_name="Recibir recordatorios de tareas por Telegram",
+        verbose_name="Recibir recordatorios de tareas (Telegram o correo)",
+    )
+    telegram_link_token = models.CharField(
+        max_length=48,
+        blank=True,
+        editable=False,
+        db_index=True,
     )
     ultimo_resumen_tareas_telegram = models.DateField(null=True, blank=True, editable=False)
     creado = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
+
+    def ensure_telegram_link_token(self):
+        if not self.telegram_link_token:
+            self.telegram_link_token = secrets.token_urlsafe(18)
+            self.save(update_fields=["telegram_link_token", "actualizado"])
+        return self.telegram_link_token
 
     class Meta:
         db_table = '"usuarios"."perfil_usuario"'
@@ -377,6 +390,8 @@ class ConfiguracionTelegram(models.Model):
     timeout_segundos = models.PositiveSmallIntegerField(default=15)
     token_cifrado = models.TextField(blank=True, editable=False)
     token_configurado = models.BooleanField(default=False, editable=False)
+    bot_username = models.CharField(max_length=80, blank=True, editable=False)
+    last_update_id = models.BigIntegerField(default=0, editable=False)
     actualizado = models.DateTimeField(auto_now=True)
 
     class Meta:

@@ -142,3 +142,106 @@ def send_telegram_message_to_user(user, text, config=None):
     if not user_config or not user_config.configured:
         return False
     return send_telegram_message(text, config=user_config)
+
+
+def get_telegram_bot_username(config=None, *, persist=True):
+    from .models import ConfiguracionTelegram
+
+    config = config or get_telegram_runtime_config()
+    if not config.enabled or not config.token:
+        return ""
+    db_cfg = ConfiguracionTelegram.objects.order_by("pk").first()
+    if db_cfg and db_cfg.bot_username:
+        return db_cfg.bot_username.strip().lstrip("@")
+    try:
+        info = test_telegram_token(config) or {}
+    except TelegramError:
+        return ""
+    username = str(info.get("username") or "").strip().lstrip("@")
+    if username and persist and db_cfg and db_cfg.bot_username != username:
+        db_cfg.bot_username = username
+        db_cfg.save(update_fields=["bot_username", "actualizado"])
+    return username
+
+
+def get_telegram_connect_url(user, config=None):
+    from .models import PerfilUsuario
+
+    config = config or get_telegram_runtime_config()
+    if not config.enabled or not config.token:
+        return ""
+    username = get_telegram_bot_username(config=config)
+    if not username:
+        return ""
+    perfil, _ = PerfilUsuario.objects.get_or_create(usuario=user)
+    token = perfil.ensure_telegram_link_token()
+    return f"https://t.me/{username}?start={token}"
+
+
+def sync_telegram_links(config=None):
+    from .models import ConfiguracionTelegram, PerfilUsuario
+
+    config = config or get_telegram_runtime_config()
+    if not config.enabled or not config.token:
+        return 0
+    db_cfg = ConfiguracionTelegram.objects.order_by("pk").first()
+    last_id = db_cfg.last_update_id if db_cfg else 0
+    payload = {"timeout": 0, "allowed_updates": ["message"]}
+    if last_id > 0:
+        payload["offset"] = last_id + 1
+    updates = _telegram_api_call(config, "getUpdates", payload) or []
+    if not isinstance(updates, list):
+        return 0
+
+    linked = 0
+    max_update_id = last_id
+    for item in updates:
+        if not isinstance(item, dict):
+            continue
+        update_id = int(item.get("update_id") or 0)
+        if update_id > max_update_id:
+            max_update_id = update_id
+        msg = item.get("message") or {}
+        text = str(msg.get("text") or "").strip()
+        chat = msg.get("chat") or {}
+        chat_id = str(chat.get("id") or "").strip()
+        if not text.startswith("/start") or not chat_id:
+            continue
+        parts = text.split(maxsplit=1)
+        if len(parts) < 2:
+            continue
+        token = parts[1].strip()
+        if not token:
+            continue
+        perfil = PerfilUsuario.objects.filter(telegram_link_token=token).select_related("usuario").first()
+        if not perfil:
+            continue
+        perfil.telegram_chat_id = chat_id
+        perfil.telegram_link_token = ""
+        perfil.recibir_recordatorios_telegram = True
+        perfil.save(
+            update_fields=[
+                "telegram_chat_id",
+                "telegram_link_token",
+                "recibir_recordatorios_telegram",
+                "actualizado",
+            ]
+        )
+        linked += 1
+        try:
+            _telegram_api_call(
+                config,
+                "sendMessage",
+                {
+                    "chat_id": chat_id,
+                    "text": "✅ ¡Listo! Tu cuenta quedó conectada. Aquí recibirás tus recordatorios de tareas.",
+                    "link_preview_options": {"is_disabled": True},
+                },
+            )
+        except TelegramError:
+            pass
+
+    if db_cfg and max_update_id > db_cfg.last_update_id:
+        db_cfg.last_update_id = max_update_id
+        db_cfg.save(update_fields=["last_update_id", "actualizado"])
+    return linked
