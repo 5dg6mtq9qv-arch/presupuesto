@@ -419,6 +419,14 @@ class OrganizationTests(TestCase):
         gantt_task = response.context["gantt"][0]
         self.assertNotIn(",", gantt_task.gantt_left)
         self.assertNotIn(",", gantt_task.gantt_width)
+        self.assertContains(response, "Ocultar finalizadas")
+        self.assertContains(response, "cal-day-modal")
+
+        done_task = Tarea.objects.create(usuario=self.user, titulo="Ya terminada", fecha_planificada=today, estado=Tarea.Estado.COMPLETADA)
+        with_done = self.client.get(reverse("organizacion:calendario") + f"?mes={today:%Y-%m}")
+        self.assertContains(with_done, done_task.titulo)
+        hidden_done = self.client.get(reverse("organizacion:calendario") + f"?mes={today:%Y-%m}&ocultar_finalizadas=1")
+        self.assertNotContains(hidden_done, done_task.titulo)
 
     def test_task_can_be_deleted_from_board_endpoint(self):
         task = Tarea.objects.create(usuario=self.user, titulo="Eliminar")

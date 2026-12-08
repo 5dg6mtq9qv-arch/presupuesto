@@ -3,8 +3,13 @@
 {% block page_subtitle %}Planifica fechas y revisa la duración como en una línea de proyecto{% endblock %}
 {% block content %}
 <style>
-  .cal-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+  .cal-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
   .cal-title{text-transform:capitalize;margin:0}
+  .cal-subbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+  .cal-views,.cal-legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#475569}
+  .cal-legend-item{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:#fff;border:1px solid #e2e8f0}
+  .cal-dot{width:9px;height:9px;border-radius:999px;display:inline-block}
+  .cal-dot-pending{background:#2563eb}.cal-dot-working{background:#f59e0b}.cal-dot-overdue{background:#dc2626}.cal-dot-done{background:#14a89a}
   .cal-weekdays,.cal-week{display:grid;grid-template-columns:repeat(7,minmax(130px,1fr))}
   .cal-weekdays div{padding:10px;text-align:center;font-weight:700;color:#64748b;font-size:13px}
   .cal-grid{border:1px solid #dbe3ec;border-radius:16px;overflow:auto;background:#fff}
@@ -14,18 +19,32 @@
   .cal-day.is-over{background:#ecfdf5;box-shadow:inset 0 0 0 2px #14a89a}
   .cal-number{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:6px;font-size:13px}
   .cal-day-actions{display:inline-flex;align-items:center;gap:6px}
-  .cal-count{font-size:11px;font-weight:700;color:#475569;background:#f1f5f9;border-radius:999px;padding:1px 7px}
+  .cal-count{font-size:11px;font-weight:700;color:#475569;background:#f1f5f9;border:0;border-radius:999px;padding:1px 7px;cursor:pointer}
+  .cal-count:hover{background:#e2e8f0;color:#0f172a}
   .cal-add{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;color:#64748b;text-decoration:none;font-weight:700;font-size:14px;line-height:1;opacity:.35;transition:.15s}
   .cal-day:hover .cal-add,.cal-add:focus{opacity:1;background:#e2e8f0;color:#0f172a}
   .cal-task{display:block;padding:5px 8px;margin-bottom:5px;border-radius:8px;background:#eef6ff;border-left:3px solid #2563eb;font-size:12px;font-weight:600;color:#1e293b;cursor:grab;text-decoration:none;min-width:0}
   .cal-task-title{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .cal-task.continues{border-left-style:dashed;border-left-color:#dc2626;background:#fef2f2}
+  .cal-task.continues{border-left-style:dashed}
   .cal-task.working{background:#fff7ed;border-left-color:#f59e0b}
-  .cal-task.done{background:#ecfdf5;border-left-color:#14a89a}
+  .cal-task.overdue{background:#fef2f2;border-left-color:#dc2626}
+  .cal-task.done{background:#ecfdf5;border-left-color:#14a89a;opacity:.75}
+  .cal-task.done .cal-task-title{text-decoration:line-through;color:#0f766e}
   .cal-task.is-dragging{opacity:.4}
   .cal-time{display:block;font-size:10.5px;font-weight:500;color:#475569;margin-top:1px}
   .cal-more-btn{width:100%;padding:3px 6px;border:1px dashed #cbd5e1;border-radius:7px;background:#f8fafc;color:#475569;font-size:11px;font-weight:700;cursor:pointer;text-align:center}
   .cal-more-btn:hover{background:#e2e8f0;color:#0f172a}
+  .cal-modal-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.45);display:grid;place-items:center;padding:16px;z-index:1050}
+  .cal-modal-backdrop[hidden]{display:none}
+  .cal-modal{width:min(100%,540px);max-height:82vh;display:flex;flex-direction:column;background:#fff;border-radius:16px;border:1px solid #dbe3ec;box-shadow:0 24px 60px rgba(15,23,42,.22);overflow:hidden}
+  .cal-modal-head{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid #e2e8f0}
+  .cal-modal-head h3{margin:0;font-size:17px}
+  .cal-modal-body{padding:14px 20px;overflow-y:auto;display:grid;gap:8px}
+  .cal-modal-item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;border:1px solid #e2e8f0;text-decoration:none;color:#0f172a;background:#f8fafc}
+  .cal-modal-item:hover{background:#eef6ff;border-color:#93c5fd}
+  .cal-modal-item.done{opacity:.75;background:#ecfdf5}
+  .cal-modal-item.overdue{background:#fef2f2;border-color:#fecaca}
+  .cal-modal-foot{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc}
   .gantt-panel{margin-top:18px;overflow:hidden}
   .gantt-scroll{overflow-x:auto}
   .gantt{min-width:1050px}
@@ -44,23 +63,58 @@
   @media(max-width:900px){.cal-weekdays,.cal-week{grid-template-columns:repeat(7,minmax(115px,1fr))}.cal-toolbar{align-items:stretch;flex-direction:column}.cal-toolbar .btn{width:100%}}
 </style>
 <div class="cal-toolbar">
-  <a class="btn btn-outline-secondary" href="?mes={{ previous_month|date:'Y-m' }}">← Mes anterior</a>
+  <a class="btn btn-outline-secondary" href="?mes={{ previous_month|date:'Y-m' }}{% if hide_completed %}&ocultar_finalizadas=1{% endif %}">← Mes anterior</a>
   <h2 class="cal-title">{{ selected|date:"F Y" }}</h2>
   <div class="d-flex flex-wrap gap-2">
     <a class="btn btn-primary" href="{% url 'organizacion:tarea_create' %}">+ Nueva tarea</a>
-    <a class="btn btn-outline-secondary" href="?mes={{ today|date:'Y-m' }}">Hoy</a>
-    <a class="btn btn-outline-secondary" href="?mes={{ next_month|date:'Y-m' }}">Mes siguiente →</a>
+    <a class="btn btn-outline-secondary" href="?mes={{ today|date:'Y-m' }}{% if hide_completed %}&ocultar_finalizadas=1{% endif %}">Hoy</a>
+    <a class="btn btn-outline-secondary" href="?mes={{ next_month|date:'Y-m' }}{% if hide_completed %}&ocultar_finalizadas=1{% endif %}">Mes siguiente →</a>
+  </div>
+</div>
+
+<div class="cal-subbar">
+  <div class="cal-views">
+    <a class="btn btn-sm btn-outline-secondary" href="{% url 'organizacion:tarea_list' %}">Tablero</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{% url 'organizacion:semana' %}">Semana</a>
+    <span class="btn btn-sm btn-secondary disabled">Calendario</span>
+    {% if hide_completed %}
+      <a class="btn btn-sm btn-outline-primary" href="?mes={{ selected|date:'Y-m' }}">Mostrar finalizadas</a>
+    {% else %}
+      <a class="btn btn-sm btn-outline-secondary" href="?mes={{ selected|date:'Y-m' }}&ocultar_finalizadas=1">Ocultar finalizadas</a>
+    {% endif %}
+  </div>
+  <div class="cal-legend">
+    <span class="cal-legend-item">▶ Inicio</span>
+    <span class="cal-legend-item">🏁 Entrega</span>
+    <span class="cal-legend-item"><span class="cal-dot cal-dot-pending"></span> Pendiente</span>
+    <span class="cal-legend-item"><span class="cal-dot cal-dot-working"></span> Trabajando</span>
+    <span class="cal-legend-item"><span class="cal-dot cal-dot-overdue"></span> Vencida</span>
+    <span class="cal-legend-item"><span class="cal-dot cal-dot-done"></span> Finalizada</span>
   </div>
 </div>
 
 <section class="cal-grid" data-calendar>
   <div class="cal-weekdays"><div>Lun</div><div>Mar</div><div>Mié</div><div>Jue</div><div>Vie</div><div>Sáb</div><div>Dom</div></div>
-  {% for week in weeks %}<div class="cal-week">{% for day in week %}<div class="cal-day{% if not day.current_month %} outside{% endif %}{% if day.today %} today{% endif %}" data-date="{{ day.date|date:'Y-m-d' }}"><div class="cal-number"><span>{{ day.date|date:"j" }}</span><span class="cal-day-actions">{% if day.tasks %}<small class="cal-count">{{ day.tasks|length }}</small>{% endif %}<a class="cal-add" href="{% url 'organizacion:tarea_create' %}?fecha={{ day.date|date:'Y-m-d' }}" title="Nueva tarea el {{ day.date|date:'d/m/Y' }}" aria-label="Nueva tarea">+</a></span></div>{% for event in day.tasks|slice:":4" %}<a href="{% url 'organizacion:tarea_detail' event.task.pk %}" title="{{ event.task.titulo }} · {{ event.task.get_estado_display }} ({{ event.task.progreso }}%){% if event.task.descripcion %} — {{ event.task.descripcion|truncatechars:120 }}{% endif %}" class="cal-task{% if not event.is_start %} continues{% endif %}{% if event.task.estado == 'en_progreso' %} working{% elif event.task.estado == 'completada' %} done{% endif %}" draggable="true" data-url="{% url 'organizacion:tarea_programar' event.task.pk %}"><span class="cal-task-title">{% if event.is_start and not event.is_end %}▶ {% elif not event.is_start and event.is_end %}🏁 {% endif %}{{ event.task.titulo }}</span>{% if event.start_time or event.end_time %}<span class="cal-time">{% if event.is_start and not event.is_end %}Inicio {{ event.start_time }}{% elif not event.is_start and event.is_end %}Entrega {{ event.end_time }}{% else %}{{ event.start_time }}{% if event.end_time %} → {{ event.end_time }}{% endif %}{% endif %}</span>{% endif %}</a>{% endfor %}{% if day.tasks|length > 4 %}<div class="cal-more-list" hidden>{% for event in day.tasks|slice:"4:" %}<a href="{% url 'organizacion:tarea_detail' event.task.pk %}" title="{{ event.task.titulo }} · {{ event.task.get_estado_display }} ({{ event.task.progreso }}%){% if event.task.descripcion %} — {{ event.task.descripcion|truncatechars:120 }}{% endif %}" class="cal-task{% if not event.is_start %} continues{% endif %}{% if event.task.estado == 'en_progreso' %} working{% elif event.task.estado == 'completada' %} done{% endif %}" draggable="true" data-url="{% url 'organizacion:tarea_programar' event.task.pk %}"><span class="cal-task-title">{% if event.is_start and not event.is_end %}▶ {% elif not event.is_start and event.is_end %}🏁 {% endif %}{{ event.task.titulo }}</span>{% if event.start_time or event.end_time %}<span class="cal-time">{% if event.is_start and not event.is_end %}Inicio {{ event.start_time }}{% elif not event.is_start and event.is_end %}Entrega {{ event.end_time }}{% else %}{{ event.start_time }}{% if event.end_time %} → {{ event.end_time }}{% endif %}{% endif %}</span>{% endif %}</a>{% endfor %}</div><button type="button" class="cal-more-btn" data-cal-more>+{{ day.tasks|length|add:"-4" }} más</button>{% endif %}</div>{% endfor %}</div>{% endfor %}
+  {% for week in weeks %}<div class="cal-week">{% for day in week %}<div class="cal-day{% if not day.current_month %} outside{% endif %}{% if day.today %} today{% endif %}" data-date="{{ day.date|date:'Y-m-d' }}" data-day-label="{{ day.date|date:'l j \d\e F' }}" data-create-url="{% url 'organizacion:tarea_create' %}?fecha={{ day.date|date:'Y-m-d' }}"><div class="cal-number"><span>{{ day.date|date:"j" }}</span><span class="cal-day-actions">{% if day.tasks %}<button type="button" class="cal-count" data-day-modal-trigger title="Ver las {{ day.tasks|length }} tareas del día">{{ day.tasks|length }}</button>{% endif %}<a class="cal-add" href="{% url 'organizacion:tarea_create' %}?fecha={{ day.date|date:'Y-m-d' }}" title="Nueva tarea el {{ day.date|date:'d/m/Y' }}" aria-label="Nueva tarea">+</a></span></div>{% for event in day.tasks|slice:":4" %}<a href="{% url 'organizacion:tarea_detail' event.task.pk %}" title="{{ event.task.titulo }} · {{ event.task.get_estado_display }} ({{ event.task.progreso }}%){% if event.task.descripcion %} — {{ event.task.descripcion|truncatechars:120 }}{% endif %}" class="cal-task{% if not event.is_start %} continues{% endif %}{% if event.task.estado == 'completada' %} done{% elif event.is_overdue %} overdue{% elif event.task.estado == 'en_progreso' %} working{% endif %}" draggable="true" data-url="{% url 'organizacion:tarea_programar' event.task.pk %}"><span class="cal-task-title">{% if event.task.estado == 'completada' %}✓ {% elif event.is_overdue and not event.is_start %}⚠️ {% elif event.is_start and not event.is_end %}▶ {% elif not event.is_start and event.is_end %}🏁 {% endif %}{{ event.task.titulo }}</span>{% if event.start_time or event.end_time %}<span class="cal-time">{% if event.is_start and not event.is_end %}Inicio {{ event.start_time }}{% elif not event.is_start and event.is_end %}Entrega {{ event.end_time }}{% else %}{{ event.start_time }}{% if event.end_time %} → {{ event.end_time }}{% endif %}{% endif %}</span>{% endif %}</a>{% endfor %}{% if day.tasks|length > 4 %}<button type="button" class="cal-more-btn" data-day-modal-trigger>+{{ day.tasks|length|add:"-4" }} más</button>{% endif %}{% if day.tasks %}<template data-day-events>{% for event in day.tasks %}<a href="{% url 'organizacion:tarea_detail' event.task.pk %}" class="cal-modal-item{% if event.task.estado == 'completada' %} done{% elif event.is_overdue %} overdue{% endif %}"><div><strong>{% if event.task.estado == 'completada' %}✓ {% elif event.is_start and not event.is_end %}▶ {% elif not event.is_start and event.is_end %}🏁 {% endif %}{{ event.task.titulo }}</strong><div class="muted" style="font-size:12px;">{% if event.is_start and not event.is_end %}Inicio {{ event.start_time }}{% elif not event.is_start and event.is_end %}Entrega {{ event.end_time }}{% elif event.start_time %}{{ event.start_time }}{% if event.end_time %} → {{ event.end_time }}{% endif %}{% else %}Todo el día{% endif %} · {{ event.task.get_estado_display }}</div></div><span class="badge rounded-pill {% if event.task.estado == 'completada' %}text-bg-success{% elif event.is_overdue %}text-bg-danger{% elif event.task.estado == 'en_progreso' %}text-bg-warning{% else %}text-bg-primary{% endif %}">{{ event.task.progreso }}%</span></a>{% endfor %}</template>{% endif %}</div>{% endfor %}</div>{% endfor %}
 </section>
+
+<div class="cal-modal-backdrop" id="cal-day-modal" hidden>
+  <div class="cal-modal" role="dialog" aria-modal="true" aria-labelledby="cal-modal-title">
+    <div class="cal-modal-head">
+      <h3 id="cal-modal-title">Agenda del día</h3>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-cal-modal-close>✕</button>
+    </div>
+    <div class="cal-modal-body" id="cal-modal-body"></div>
+    <div class="cal-modal-foot">
+      <a class="btn btn-sm btn-primary" id="cal-modal-create" href="#">+ Nueva tarea este día</a>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-cal-modal-close>Cerrar</button>
+    </div>
+  </div>
+</div>
 
 <section class="panel gantt-panel"><div class="panel-heading"><div><h2>Avance del trabajo</h2><p class="muted mb-0">Duración planificada y porcentaje completado</p></div></div><div class="gantt-scroll"><div class="gantt"><div class="gantt-header"><div class="gantt-name"><strong>Tarea</strong></div><div class="gantt-days">{% for day in days %}<span{% if selected.year == today.year and selected.month == today.month and day == today.day %} class="is-today"{% endif %}>{{ day }}</span>{% endfor %}</div></div>{% for task in gantt %}<div class="gantt-row"><a class="gantt-name" href="{% url 'organizacion:tarea_detail' task.pk %}" title="{{ task.titulo }}">{{ task.titulo }} · {{ task.progreso }}%</a><div class="gantt-track"><a href="{% url 'organizacion:tarea_detail' task.pk %}" title="{{ task.titulo }} · {{ task.get_estado_display }} ({{ task.progreso }}%)" class="gantt-bar{% if task.estado == 'en_espera' %} waiting{% elif task.estado == 'completada' %} done{% endif %}" style="left:{{ task.gantt_left }}%;width:{{ task.gantt_width }}%"><span class="gantt-fill" style="width:{{ task.progreso }}%"></span><span class="gantt-label">{{ task.get_estado_display }} · {{ task.progreso }}%</span></a></div></div>{% empty %}<div class="p-4 text-center muted">No hay tareas planificadas para este mes.</div>{% endfor %}</div></div></section>
 
 <script>
-(()=>{const token=decodeURIComponent(document.cookie.split('; ').find(row=>row.startsWith('csrftoken='))?.split('=')[1]||'');let dragged=null;document.querySelectorAll('.cal-task').forEach(card=>{card.addEventListener('dragstart',e=>{dragged=card;card.classList.add('is-dragging');e.dataTransfer.effectAllowed='move';});card.addEventListener('dragend',()=>{card.classList.remove('is-dragging');document.querySelectorAll('.cal-day').forEach(d=>d.classList.remove('is-over'));dragged=null;});});document.querySelectorAll('.cal-day').forEach(day=>{day.addEventListener('dragover',e=>{e.preventDefault();day.classList.add('is-over');});day.addEventListener('dragleave',()=>day.classList.remove('is-over'));day.addEventListener('drop',async e=>{e.preventDefault();day.classList.remove('is-over');if(!dragged)return;const card=dragged;try{const body=new URLSearchParams({fecha:day.dataset.date});const response=await fetch(card.dataset.url,{method:'POST',headers:{'X-CSRFToken':token,'X-Requested-With':'XMLHttpRequest'},body});if(!response.ok)throw new Error();window.location.reload();}catch(_){alert('No se pudo reprogramar la tarea.');}});});document.querySelectorAll('[data-cal-more]').forEach(btn=>{btn.addEventListener('click',()=>{const list=btn.previousElementSibling;if(!list)return;if(!btn.dataset.label)btn.dataset.label=btn.textContent;const open=list.hasAttribute('hidden');list.toggleAttribute('hidden');btn.textContent=open?'Ver menos':btn.dataset.label;});});})();
+(()=>{const token=decodeURIComponent(document.cookie.split('; ').find(row=>row.startsWith('csrftoken='))?.split('=')[1]||'');let dragged=null;document.querySelectorAll('.cal-task').forEach(card=>{card.addEventListener('dragstart',e=>{dragged=card;card.classList.add('is-dragging');e.dataTransfer.effectAllowed='move';});card.addEventListener('dragend',()=>{card.classList.remove('is-dragging');document.querySelectorAll('.cal-day').forEach(d=>d.classList.remove('is-over'));dragged=null;});});document.querySelectorAll('.cal-day').forEach(day=>{day.addEventListener('dragover',e=>{e.preventDefault();day.classList.add('is-over');});day.addEventListener('dragleave',()=>day.classList.remove('is-over'));day.addEventListener('drop',async e=>{e.preventDefault();day.classList.remove('is-over');if(!dragged)return;const card=dragged;try{const body=new URLSearchParams({fecha:day.dataset.date});const response=await fetch(card.dataset.url,{method:'POST',headers:{'X-CSRFToken':token,'X-Requested-With':'XMLHttpRequest'},body});if(!response.ok)throw new Error();window.location.reload();}catch(_){alert('No se pudo reprogramar la tarea.');}});});const modal=document.getElementById('cal-day-modal');const modalTitle=document.getElementById('cal-modal-title');const modalBody=document.getElementById('cal-modal-body');const modalCreate=document.getElementById('cal-modal-create');document.querySelectorAll('[data-day-modal-trigger]').forEach(btn=>{btn.addEventListener('click',()=>{const day=btn.closest('.cal-day');const tpl=day?.querySelector('template[data-day-events]');if(!day||!tpl||!modal)return;modalTitle.textContent=day.dataset.dayLabel||'Agenda del día';modalBody.innerHTML='';modalBody.appendChild(tpl.content.cloneNode(true));modalCreate.href=day.dataset.createUrl||'#';modal.hidden=false;});});document.querySelectorAll('[data-cal-modal-close]').forEach(btn=>btn.addEventListener('click',()=>{if(modal)modal.hidden=true;}));modal?.addEventListener('click',e=>{if(e.target===modal)modal.hidden=true;});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal&&!modal.hidden)modal.hidden=true;});})();
 </script>
 {% endblock %}

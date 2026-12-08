@@ -109,6 +109,7 @@ def semana(request):
 @organization_required
 def calendario(request):
     today = timezone.localdate()
+    now = timezone.localtime()
     try:
         selected = datetime.strptime(request.GET.get("mes", ""), "%Y-%m").date().replace(day=1)
     except ValueError:
@@ -119,11 +120,15 @@ def calendario(request):
         next_month = selected.replace(month=selected.month + 1)
     previous_month = (selected - timedelta(days=1)).replace(day=1)
     month_end = next_month - timedelta(days=1)
-    tasks = list(
+    hide_completed = request.GET.get("ocultar_finalizadas") == "1"
+    tasks_qs = (
         Tarea.objects.filter(usuario=request.user)
         .exclude(estado=Tarea.Estado.CANCELADA)
         .prefetch_related("etiquetas", "subtareas")
     )
+    if hide_completed:
+        tasks_qs = tasks_qs.exclude(estado=Tarea.Estado.COMPLETADA)
+    tasks = list(tasks_qs)
     weeks = []
     for week in month_calendar.Calendar(firstweekday=0).monthdatescalendar(selected.year, selected.month):
         row = []
@@ -139,10 +144,19 @@ def calendario(request):
                 is_start = day == start_day
                 is_end = bool(end_day and day == end_day)
                 if is_start or (is_end and end_day != start_day):
+                    is_done = task.estado == Tarea.Estado.COMPLETADA
+                    is_overdue = bool(
+                        not is_done
+                        and (
+                            (end_at and end_at < now)
+                            or (not end_at and end_day and end_day < today)
+                        )
+                    )
                     items.append({
                         "task": task,
                         "is_start": is_start,
                         "is_end": is_end,
+                        "is_overdue": is_overdue,
                         "start_time": start_at.strftime("%H:%M") if start_at and is_start else "",
                         "end_time": end_at.strftime("%H:%M") if end_at and is_end else "",
                     })
@@ -166,6 +180,7 @@ def calendario(request):
     return render(request, "organizacion/calendario.html", {
         "weeks": weeks, "gantt": gantt, "days": days, "selected": selected,
         "previous_month": previous_month, "next_month": next_month, "today": today,
+        "hide_completed": hide_completed,
     })
 
 
