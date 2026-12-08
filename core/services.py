@@ -1090,10 +1090,48 @@ def calcular_interes_implicito_deuda(capital_original, total_a_pagar, numero_cuo
     }
 
 
+def _clean_task_detail(text, limit=140):
+    cleaned = " ".join(str(text or "").split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return f"{cleaned[: limit - 1].rstrip()}…"
+
+
 def _format_task_summary_line(tarea):
     hora_txt = f" · {tarea.hora_programada:%H:%M}" if tarea.hora_programada else ""
     prio_txt = " [ALTA]" if tarea.prioridad == Tarea.Prioridad.ALTA else ""
-    return f"• {tarea.titulo}{hora_txt}{prio_txt}"
+    lines = [f"• {tarea.titulo}{hora_txt}{prio_txt}"]
+    inicio_txt = f"{tarea.fecha:%d/%m/%Y}" + (f" {tarea.hora_programada:%H:%M}" if tarea.hora_programada else "")
+    lines.append(f"  Inicio: {inicio_txt}")
+    detail = _clean_task_detail(tarea.descripcion)
+    if detail:
+        lines.append(f"  Detalle: {detail}")
+    return "\n".join(lines)
+
+
+def _format_org_task_summary_block(tarea, org_tarea_cls):
+    dt_main = tarea.inicio_planificado or tarea.fecha_limite
+    hora_txt = f" · {timezone.localtime(dt_main):%H:%M}" if dt_main else ""
+    prio_txt = " [ALTA]" if tarea.prioridad in {org_tarea_cls.Prioridad.ALTA, org_tarea_cls.Prioridad.URGENTE} else ""
+    lines = [f"• {tarea.titulo}{hora_txt}{prio_txt}"]
+
+    date_parts = []
+    if tarea.inicio_planificado:
+        date_parts.append(f"Inicio: {timezone.localtime(tarea.inicio_planificado):%d/%m/%Y %H:%M}")
+    elif tarea.fecha_planificada:
+        date_parts.append(f"Inicio: {tarea.fecha_planificada:%d/%m/%Y}")
+
+    end_dt = tarea.fin_planificado or tarea.fecha_limite
+    if end_dt:
+        date_parts.append(f"Límite: {timezone.localtime(end_dt):%d/%m/%Y %H:%M}")
+
+    if date_parts:
+        lines.append("  " + " | ".join(date_parts))
+    lines.append(f"  Estado: {tarea.get_estado_display()} · Avance: {tarea.progreso}%")
+    detail = _clean_task_detail(tarea.descripcion)
+    if detail:
+        lines.append(f"  Detalle: {detail}")
+    return "\n".join(lines)
 
 
 def _send_task_alert(user, subject, message, *, user_config, send_telegram_fn):
@@ -1181,7 +1219,7 @@ def enviar_recordatorios_tareas_telegram(
                 )
                 org_activas = OrgTarea.objects.filter(usuario=user).exclude(
                     estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA]
-                )
+                ).prefetch_related("subtareas")
                 org_hoy = list(
                     org_activas.filter(
                         Q(fecha_planificada=hoy)
@@ -1202,28 +1240,13 @@ def enviar_recordatorios_tareas_telegram(
                     de_hoy = [t for t in pendientes if t.fecha == hoy]
                     lines = [f"📋 Tareas pendientes ({hoy:%d/%m/%Y})"]
                     if de_hoy or org_hoy:
-                        lines.append("\nPara hoy:")
+                        lines.append("\n🗓️ Para hoy:")
                         lines.extend(_format_task_summary_line(t) for t in de_hoy[:15])
-                        for t in org_hoy[:15]:
-                            dt = t.inicio_planificado or t.fecha_limite
-                            hora_txt = f" · {timezone.localtime(dt):%H:%M}" if dt else ""
-                            prio_txt = " [ALTA]" if t.prioridad in {OrgTarea.Prioridad.ALTA, OrgTarea.Prioridad.URGENTE} else ""
-                            lines.append(f"• {t.titulo}{hora_txt}{prio_txt}")
+                        lines.extend(_format_org_task_summary_block(t, OrgTarea) for t in org_hoy[:15])
                     if atrasadas or org_atrasadas:
-                        lines.append("\nAtrasadas / vencidas:")
-                        lines.extend(
-                            f"• {t.titulo} ({t.fecha:%d/%m})"
-                            + (f" · {t.hora_programada:%H:%M}" if t.hora_programada else "")
-                            for t in atrasadas[:10]
-                        )
-                        for t in org_atrasadas[:10]:
-                            ref_dt = t.fecha_limite or t.fecha_planificada
-                            fecha_txt = (
-                                f" ({timezone.localtime(ref_dt):%d/%m %H:%M})"
-                                if hasattr(ref_dt, "hour")
-                                else (f" ({ref_dt:%d/%m})" if ref_dt else "")
-                            )
-                            lines.append(f"• {t.titulo}{fecha_txt}")
+                        lines.append("\n🔴 Atrasadas / vencidas:")
+                        lines.extend(_format_task_summary_line(t) for t in atrasadas[:10])
+                        lines.extend(_format_org_task_summary_block(t, OrgTarea) for t in org_atrasadas[:10])
                     message = "\n".join(lines)
                     if dry_run:
                         resumenes_enviados += 1
@@ -1302,6 +1325,7 @@ def enviar_recordatorios_tareas_telegram(
                 )
                 .exclude(estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA])
                 .filter(Q(inicio_planificado__isnull=False) | Q(fecha_limite__isnull=False))
+                .prefetch_related("subtareas")
                 .order_by("inicio_planificado", "fecha_limite")
             )
             for tarea in org_proximas:
@@ -1317,12 +1341,16 @@ def enviar_recordatorios_tareas_telegram(
                 )
                 lines = [
                     "⏰ Recordatorio de tarea",
-                    f"• {tarea.titulo}",
-                    f"• Programada: {target_dt:%d/%m/%Y} a las {target_dt:%H:%M} ({cuando_txt})",
-                    f"• Prioridad: {tarea.get_prioridad_display()}",
+                    f"📌 {tarea.titulo}",
+                    f"🗓️ Inicio: {target_dt:%d/%m/%Y %H:%M} ({cuando_txt})",
                 ]
-                if tarea.descripcion:
-                    lines.append(f"• Nota: {tarea.descripcion[:140]}")
+                end_dt = tarea.fin_planificado or tarea.fecha_limite
+                if end_dt and end_dt != (tarea.inicio_planificado or tarea.fecha_limite):
+                    lines.append(f"⏳ Límite: {timezone.localtime(end_dt):%d/%m/%Y %H:%M}")
+                lines.append(f"⚡ Prioridad: {tarea.get_prioridad_display()} · 📊 Avance: {tarea.progreso}% ({tarea.get_estado_display()})")
+                detail = _clean_task_detail(tarea.descripcion, limit=220)
+                if detail:
+                    lines.append(f"📝 Detalle: {detail}")
                 message = "\n".join(lines)
                 if dry_run:
                     recordatorios_enviados += 1
