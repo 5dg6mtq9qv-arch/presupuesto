@@ -1126,6 +1126,8 @@ def enviar_recordatorios_tareas_telegram(
     dry_run=False,
 ):
     """Sincroniza enlaces de Telegram y envía resumen matutino y avisos previos por Telegram o correo."""
+    from organizacion.models import Tarea as OrgTarea
+
     from .telegram_config import (
         TelegramError,
         get_telegram_runtime_config,
@@ -1177,20 +1179,51 @@ def enviar_recordatorios_tareas_telegram(
                         fecha__lte=hoy,
                     ).order_by("fecha", "hora_programada", "-prioridad", "titulo")
                 )
-                if pendientes:
+                org_activas = OrgTarea.objects.filter(usuario=user).exclude(
+                    estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA]
+                )
+                org_hoy = list(
+                    org_activas.filter(
+                        Q(fecha_planificada=hoy)
+                        | Q(inicio_planificado__date=hoy)
+                        | Q(fecha_limite__date=hoy)
+                    ).order_by("inicio_planificado", "fecha_limite", "titulo")
+                )
+                org_hoy_ids = {t.pk for t in org_hoy}
+                org_atrasadas = [
+                    t
+                    for t in org_activas.filter(
+                        Q(fecha_limite__lt=ahora) | Q(fecha_planificada__lt=hoy)
+                    ).order_by("fecha_limite", "fecha_planificada", "titulo")
+                    if t.pk not in org_hoy_ids
+                ]
+                if pendientes or org_hoy or org_atrasadas:
                     atrasadas = [t for t in pendientes if t.fecha < hoy]
                     de_hoy = [t for t in pendientes if t.fecha == hoy]
                     lines = [f"📋 Tareas pendientes ({hoy:%d/%m/%Y})"]
-                    if de_hoy:
+                    if de_hoy or org_hoy:
                         lines.append("\nPara hoy:")
                         lines.extend(_format_task_summary_line(t) for t in de_hoy[:15])
-                    if atrasadas:
-                        lines.append("\nAtrasadas:")
+                        for t in org_hoy[:15]:
+                            dt = t.inicio_planificado or t.fecha_limite
+                            hora_txt = f" · {timezone.localtime(dt):%H:%M}" if dt else ""
+                            prio_txt = " [ALTA]" if t.prioridad in {OrgTarea.Prioridad.ALTA, OrgTarea.Prioridad.URGENTE} else ""
+                            lines.append(f"• {t.titulo}{hora_txt}{prio_txt}")
+                    if atrasadas or org_atrasadas:
+                        lines.append("\nAtrasadas / vencidas:")
                         lines.extend(
                             f"• {t.titulo} ({t.fecha:%d/%m})"
                             + (f" · {t.hora_programada:%H:%M}" if t.hora_programada else "")
                             for t in atrasadas[:10]
                         )
+                        for t in org_atrasadas[:10]:
+                            ref_dt = t.fecha_limite or t.fecha_planificada
+                            fecha_txt = (
+                                f" ({timezone.localtime(ref_dt):%d/%m %H:%M})"
+                                if hasattr(ref_dt, "hour")
+                                else (f" ({ref_dt:%d/%m})" if ref_dt else "")
+                            )
+                            lines.append(f"• {t.titulo}{fecha_txt}")
                     message = "\n".join(lines)
                     if dry_run:
                         resumenes_enviados += 1
@@ -1255,6 +1288,56 @@ def enviar_recordatorios_tareas_telegram(
                         if ok:
                             tarea.recordatorio_previo_enviado_en = ahora
                             tarea.save(update_fields=["recordatorio_previo_enviado_en", "actualizado"])
+                            recordatorios_enviados += 1
+                            if channel == "email":
+                                correos_enviados += 1
+                    except (TelegramError, Exception):
+                        errores += 1
+
+            org_proximas = (
+                OrgTarea.objects.filter(
+                    usuario=user,
+                    recordatorio_minutos_antes__isnull=False,
+                    recordatorio_previo_enviado_en__isnull=True,
+                )
+                .exclude(estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA])
+                .filter(Q(inicio_planificado__isnull=False) | Q(fecha_limite__isnull=False))
+                .order_by("inicio_planificado", "fecha_limite")
+            )
+            for tarea in org_proximas:
+                target_dt = timezone.localtime(tarea.inicio_planificado or tarea.fecha_limite)
+                trigger_dt = target_dt - timedelta(minutes=tarea.recordatorio_minutos_antes)
+                deadline_dt = target_dt + timedelta(minutes=ventana)
+                if not (trigger_dt <= ahora <= deadline_dt):
+                    continue
+                cuando_txt = (
+                    "es la hora programada"
+                    if tarea.recordatorio_minutos_antes == 0
+                    else f"en {tarea.recordatorio_minutos_antes} min"
+                )
+                lines = [
+                    "⏰ Recordatorio de tarea",
+                    f"• {tarea.titulo}",
+                    f"• Programada: {target_dt:%d/%m/%Y} a las {target_dt:%H:%M} ({cuando_txt})",
+                    f"• Prioridad: {tarea.get_prioridad_display()}",
+                ]
+                if tarea.descripcion:
+                    lines.append(f"• Nota: {tarea.descripcion[:140]}")
+                message = "\n".join(lines)
+                if dry_run:
+                    recordatorios_enviados += 1
+                else:
+                    try:
+                        channel, ok = _send_task_alert(
+                            user,
+                            f"Recordatorio: {tarea.titulo}",
+                            message,
+                            user_config=user_config,
+                            send_telegram_fn=send_telegram_message,
+                        )
+                        if ok:
+                            tarea.recordatorio_previo_enviado_en = ahora
+                            tarea.save(update_fields=["recordatorio_previo_enviado_en", "actualizada"])
                             recordatorios_enviados += 1
                             if channel == "email":
                                 correos_enviados += 1

@@ -123,6 +123,19 @@ class Tarea(models.Model):
     fecha_limite = models.DateTimeField(null=True, blank=True)
     inicio_planificado = models.DateTimeField(null=True, blank=True)
     fin_planificado = models.DateTimeField(null=True, blank=True)
+    recordatorio_minutos_antes = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        choices=[
+            (0, "A la hora exacta"),
+            (15, "15 minutos antes"),
+            (30, "30 minutos antes"),
+            (60, "1 hora antes"),
+        ],
+        default=15,
+        verbose_name="Aviso previo",
+    )
+    recordatorio_previo_enviado_en = models.DateTimeField(null=True, blank=True, editable=False)
     inicio_real = models.DateTimeField(null=True, blank=True)
     completada_en = models.DateTimeField(null=True, blank=True)
     duracion_estimada_minutos = models.PositiveIntegerField(null=True, blank=True)

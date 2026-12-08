@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -11,6 +11,7 @@ from django.utils import timezone
 from .models import ConfiguracionTelegram, Notificacion, PerfilUsuario, Tarea
 from .services import enviar_recordatorios_tareas_telegram, generar_notificaciones_usuario
 from .telegram_config import get_telegram_connect_url, sync_telegram_links
+from organizacion.models import Tarea as OrgTarea
 
 
 class TaskTelegramRemindersTests(TestCase):
@@ -228,3 +229,34 @@ class TaskTelegramRemindersTests(TestCase):
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(mail.outbox[0].to, ["carlos@example.com"])
         self.assertIn("Pagar arriendo", mail.outbox[0].body)
+
+    @patch("core.telegram_config.sync_telegram_links", return_value=0)
+    @patch("core.telegram_config.send_telegram_message", return_value=True)
+    def test_organizacion_overdue_and_scheduled_tasks_trigger_reminders(self, mocked_send, _mocked_sync):
+        tz = timezone.get_current_timezone()
+        overdue_dt = timezone.make_aware(datetime(2026, 12, 7, 11, 19), tz)
+        upcoming_dt = timezone.make_aware(datetime(2026, 12, 8, 15, 0), tz)
+        OrgTarea.objects.create(
+            usuario=self.user,
+            titulo="Sinchan",
+            fecha_limite=overdue_dt,
+            estado=OrgTarea.Estado.BANDEJA,
+        )
+        org_upcoming = OrgTarea.objects.create(
+            usuario=self.user,
+            titulo="Entregar pedido",
+            inicio_planificado=upcoming_dt,
+            estado=OrgTarea.Estado.EN_PROGRESO,
+            recordatorio_minutos_antes=15,
+        )
+
+        # 14:46 -> resumen diario incluye "Sinchan" vencida + aviso previo de "Entregar pedido"
+        now = timezone.make_aware(datetime(2026, 12, 8, 14, 46), tz)
+        res = enviar_recordatorios_tareas_telegram(ahora=now, usuario=self.user)
+        self.assertEqual(res["resumenes_enviados"], 1)
+        self.assertEqual(res["recordatorios_enviados"], 1)
+        messages_sent = [call.args[0] for call in mocked_send.call_args_list]
+        self.assertTrue(any("Sinchan" in msg for msg in messages_sent))
+        self.assertTrue(any("Entregar pedido" in msg for msg in messages_sent))
+        org_upcoming.refresh_from_db()
+        self.assertIsNotNone(org_upcoming.recordatorio_previo_enviado_en)
