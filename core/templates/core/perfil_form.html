@@ -39,41 +39,47 @@
 </section>
 
 <section class="panel form-panel mt-3">
-  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
-    <div>
-      <h3 class="h5 mb-1">Recordatorios automáticos de tareas</h3>
+  <div>
+    <h3 class="h5 mb-1">Recordatorios automáticos de tareas</h3>
+    {% if telegram_conectado %}
+      <p class="muted mb-3">
+        <span class="badge text-bg-success me-1">Telegram conectado</span>
+        Recibirás el resumen diario y los avisos previos directamente en tu Telegram.
+      </p>
+    {% elif telegram_resuelto %}
+      <p class="muted mb-3">
+        <span class="badge text-bg-info me-1">Telegram activo (chat del sistema)</span>
+        También puedes conectar tu Telegram personal en un clic.
+      </p>
+    {% elif user.email %}
+      <p class="muted mb-3">
+        <span class="badge text-bg-secondary me-1">Correo automático activo</span>
+        Mientras no conectes Telegram, enviaremos tus recordatorios a <strong>{{ user.email }}</strong>.
+      </p>
+    {% else %}
+      <p class="muted mb-3">Conecta Telegram en un clic o registra un correo en tu perfil para recibir recordatorios.</p>
+    {% endif %}
+
+    <div class="d-flex flex-wrap align-items-center gap-2">
       {% if telegram_conectado %}
-        <p class="muted mb-2">
-          <span class="badge text-bg-success">Telegram conectado</span>
-          Recibirás el resumen diario y los avisos previos directamente en tu Telegram.
-        </p>
-      {% elif telegram_resuelto %}
-        <p class="muted mb-2">
-          <span class="badge text-bg-info">Telegram activo (chat del sistema)</span>
-          También puedes conectar tu Telegram personal en un clic.
-        </p>
-      {% elif user.email %}
-        <p class="muted mb-2">
-          <span class="badge text-bg-secondary">Correo automático activo</span>
-          Mientras no conectes Telegram, enviaremos tus recordatorios a <strong>{{ user.email }}</strong>.
-        </p>
-      {% else %}
-        <p class="muted mb-2">Conecta Telegram en un clic o registra un correo en tu perfil para recibir recordatorios.</p>
-      {% endif %}
-    </div>
-    <div class="d-flex flex-wrap gap-2">
-      {% if telegram_conectado %}
-        <form method="post" action="{% url 'perfil_telegram_desconectar' %}">
+        <form method="post" action="{% url 'perfil_telegram_desconectar' %}" class="m-0">
           {% csrf_token %}
-          <button class="btn btn-outline-danger btn-sm" type="submit">Desconectar Telegram</button>
+          <button class="btn btn-outline-danger btn-sm d-inline-flex align-items-center gap-1 text-nowrap" type="submit">
+            <span class="material-symbols-outlined" style="font-size:18px;">link_off</span>
+            <span>Desconectar Telegram</span>
+          </button>
         </form>
       {% elif telegram_connect_url %}
-        <a class="btn btn-primary btn-sm" href="{{ telegram_connect_url }}" target="_blank" rel="noopener">
-          Conectar Telegram (1 clic)
+        <a class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 text-nowrap" href="{{ telegram_connect_url }}" target="_blank" rel="noopener">
+          <span class="material-symbols-outlined" style="font-size:18px;">send</span>
+          <span>Conectar Telegram</span>
         </a>
-        <form method="post" action="{% url 'perfil_telegram_verificar' %}">
+        <form method="post" action="{% url 'perfil_telegram_verificar' %}" class="m-0">
           {% csrf_token %}
-          <button class="btn btn-outline-secondary btn-sm" type="submit">Ya presioné Iniciar</button>
+          <button class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 text-nowrap border" type="submit">
+            <span class="material-symbols-outlined" style="font-size:18px;">check_circle</span>
+            <span>Ya presioné Iniciar</span>
+          </button>
         </form>
       {% endif %}
     </div>
