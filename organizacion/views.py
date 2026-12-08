@@ -131,16 +131,20 @@ def calendario(request):
             items = []
             for task in tasks:
                 start_at = timezone.localtime(task.inicio_planificado) if task.inicio_planificado else None
-                end_at = timezone.localtime(task.fin_planificado) if task.fin_planificado else None
+                end_at = timezone.localtime(task.fin_planificado or task.fecha_limite) if (task.fin_planificado or task.fecha_limite) else None
                 start_day = start_at.date() if start_at else task.fecha_planificada
                 end_day = end_at.date() if end_at else start_day
-                if start_day and start_day <= day <= max(end_day or start_day, start_day):
+                if not start_day:
+                    continue
+                is_start = day == start_day
+                is_end = bool(end_day and day == end_day)
+                if is_start or (is_end and end_day != start_day):
                     items.append({
                         "task": task,
-                        "is_start": day == start_day,
-                        "is_end": day == (end_day or start_day),
-                        "start_time": start_at.strftime("%H:%M") if start_at and day == start_day else "",
-                        "end_time": end_at.strftime("%H:%M") if end_at and day == end_day else "",
+                        "is_start": is_start,
+                        "is_end": is_end,
+                        "start_time": start_at.strftime("%H:%M") if start_at and is_start else "",
+                        "end_time": end_at.strftime("%H:%M") if end_at and is_end else "",
                     })
             row.append({"date": day, "current_month": day.month == selected.month, "today": day == today, "tasks": items})
         weeks.append(row)

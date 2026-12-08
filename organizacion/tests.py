@@ -412,10 +412,13 @@ class OrganizationTests(TestCase):
         task = Tarea.objects.create(usuario=self.user, titulo="Evento largo", inicio_planificado=start, fin_planificado=start + timedelta(days=2, hours=8), estado=Tarea.Estado.EN_PROGRESO)
         response = self.client.get(reverse("organizacion:calendario") + f"?mes={today:%Y-%m}")
         occurrences = sum(1 for week in response.context["weeks"] for day in week for event in day["tasks"] if event["task"].pk == task.pk)
-        self.assertEqual(occurrences, 3)
+        self.assertEqual(occurrences, 2)
         self.assertEqual(task.progreso, 50)
         self.assertContains(response, "Avance del trabajo")
         self.assertContains(response, "50%")
+        gantt_task = response.context["gantt"][0]
+        self.assertNotIn(",", gantt_task.gantt_left)
+        self.assertNotIn(",", gantt_task.gantt_width)
 
     def test_task_can_be_deleted_from_board_endpoint(self):
         task = Tarea.objects.create(usuario=self.user, titulo="Eliminar")
