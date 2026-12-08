@@ -688,10 +688,12 @@ class PerfilCuentaForm(BootstrapFormMixin, forms.ModelForm):
 class PerfilUsuarioForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = PerfilUsuario
-        fields = ["imagen", "telefono"]
+        fields = ["imagen", "telefono", "recibir_recordatorios_telegram", "telegram_chat_id"]
         labels = {
             "imagen": "Imagen",
             "telefono": "Teléfono",
+            "recibir_recordatorios_telegram": "Recordatorios de tareas por Telegram",
+            "telegram_chat_id": "Chat ID de Telegram",
         }
         widgets = {
             "imagen": forms.ClearableFileInput(attrs={"accept": "image/*"}),
@@ -819,9 +821,12 @@ class TareaForm(UserScopedModelForm):
             "categoria",
             "prioridad",
             "fecha",
+            "hora_programada",
+            "recordatorio_minutos_antes",
         ]
         widgets = {
             "fecha": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "hora_programada": forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
         }
 
     def __init__(self, *args, user=None, **kwargs):
@@ -831,6 +836,10 @@ class TareaForm(UserScopedModelForm):
             usuario=user,
             tipo=Categoria.Tipo.TAREA,
         )
+        self.fields["recordatorio_minutos_antes"].choices = [
+            ("", "Solo resumen del día"),
+            *Tarea.RECORDATORIO_CHOICES,
+        ]
         if not self.is_bound and not self.instance.pk:
             self.fields["fecha"].initial = timezone.localdate().isoformat()
 

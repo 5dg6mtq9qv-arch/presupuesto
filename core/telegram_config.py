@@ -115,3 +115,30 @@ def send_telegram_message(text, config=None):
         },
     )
     return True
+
+
+def resolve_user_telegram_config(user, config=None):
+    config = config or get_telegram_runtime_config()
+    if not config.enabled or not config.token:
+        return None
+    perfil = getattr(user, "perfil", None)
+    if perfil is not None and not perfil.recibir_recordatorios_telegram:
+        return None
+    user_chat_id = (perfil.telegram_chat_id if perfil is not None else "").strip()
+    chat_id = user_chat_id or (config.chat_id if getattr(user, "is_superuser", False) else "")
+    if not chat_id:
+        return None
+    return TelegramRuntimeConfig(
+        enabled=True,
+        token=config.token,
+        chat_id=chat_id,
+        timeout=config.timeout,
+        source=config.source,
+    )
+
+
+def send_telegram_message_to_user(user, text, config=None):
+    user_config = resolve_user_telegram_config(user, config=config)
+    if not user_config or not user_config.configured:
+        return False
+    return send_telegram_message(text, config=user_config)

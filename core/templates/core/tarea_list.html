@@ -79,7 +79,7 @@
               <div>{{ tarea.descripcion|truncatechars:90 }}</div>
             {% endif %}
             <div class="task-meta">
-              <span class="task-date-chip">◷ {{ tarea.creado|date:"d/m" }}</span>
+              <span class="task-date-chip">◷ {{ tarea.fecha|date:"d/m" }}{% if tarea.hora_programada %} · {{ tarea.hora_programada|time:"H:i" }}{% endif %}</span>
               <span class="task-code">#{{ tarea.id|stringformat:"06d" }}</span>
               <span data-time-field="inicio"{% if not tarea.hora_inicio %} hidden{% endif %}>Inicio: <span data-time-value="inicio">{{ tarea.hora_inicio|default:"" }}</span></span>
               <span data-time-field="fin"{% if not tarea.hora_fin %} hidden{% endif %}>Fin: <span data-time-value="fin">{{ tarea.hora_fin|default:"" }}</span></span>

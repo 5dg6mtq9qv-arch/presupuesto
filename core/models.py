@@ -33,6 +33,17 @@ class PerfilUsuario(models.Model):
         default=False,
         verbose_name="Ya vio la bienvenida inicial",
     )
+    telegram_chat_id = models.CharField(
+        max_length=120,
+        blank=True,
+        verbose_name="Chat ID de Telegram",
+        help_text="Opcional: si lo dejas vacío y eres administrador, se usará el chat configurado en Telegram.",
+    )
+    recibir_recordatorios_telegram = models.BooleanField(
+        default=True,
+        verbose_name="Recibir recordatorios de tareas por Telegram",
+    )
+    ultimo_resumen_tareas_telegram = models.DateField(null=True, blank=True, editable=False)
     creado = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
 
@@ -529,6 +540,7 @@ class Notificacion(models.Model):
         PRESUPUESTO = "presupuesto", "Presupuesto"
         SALDO = "saldo", "Saldo"
         RECOMENDACION = "recomendacion", "Recomendación"
+        TAREA = "tarea", "Tarea"
         SISTEMA = "sistema", "Sistema"
 
     usuario = models.ForeignKey(
@@ -734,6 +746,13 @@ class Tarea(models.Model):
         MEDIA = "media", "Media"
         ALTA = "alta", "Alta"
 
+    RECORDATORIO_CHOICES = [
+        (0, "A la hora exacta"),
+        (15, "15 minutos antes"),
+        (30, "30 minutos antes"),
+        (60, "1 hora antes"),
+    ]
+
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     titulo = models.CharField(max_length=160)
     descripcion = models.TextField(blank=True)
@@ -745,6 +764,15 @@ class Tarea(models.Model):
         limit_choices_to={"tipo": Categoria.Tipo.TAREA},
     )
     fecha = models.DateField()
+    hora_programada = models.TimeField(null=True, blank=True, verbose_name="Hora programada")
+    recordatorio_minutos_antes = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        choices=RECORDATORIO_CHOICES,
+        default=15,
+        verbose_name="Aviso previo por Telegram",
+    )
+    recordatorio_previo_enviado_en = models.DateTimeField(null=True, blank=True, editable=False)
     hora_inicio = models.TimeField(null=True, blank=True)
     hora_fin = models.TimeField(null=True, blank=True)
     estado = models.CharField(

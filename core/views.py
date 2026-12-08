@@ -4541,10 +4541,15 @@ def tarea_create(request):
 @admin_required
 def tarea_update(request, pk):
     tarea = get_object_or_404(Tarea, pk=pk, usuario=request.user)
+    prev_schedule = (tarea.fecha, tarea.hora_programada, tarea.recordatorio_minutos_antes)
     if request.method == "POST":
         form = TareaForm(request.POST, instance=tarea, user=request.user)
         if form.is_valid():
-            form.save()
+            updated = form.save(commit=False)
+            new_schedule = (updated.fecha, updated.hora_programada, updated.recordatorio_minutos_antes)
+            if new_schedule != prev_schedule:
+                updated.recordatorio_previo_enviado_en = None
+            updated.save()
             messages.success(request, "Tarea actualizada.")
             return redirect("tarea_list")
     else:

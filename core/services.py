@@ -2,6 +2,7 @@ import calendar
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -16,8 +17,10 @@ from .models import (
     MovimientoRecurrente,
     Notificacion,
     PagoDeuda,
+    PerfilUsuario,
     PresupuestoMensual,
     RecomendacionFinanciera,
+    Tarea,
     TransferenciaCuenta,
 )
 
@@ -161,12 +164,34 @@ def generar_notificaciones_usuario(user, *, hoy=None):
             },
         )
 
+    tareas_pendientes = Tarea.objects.filter(
+        usuario=user,
+        estado__in=[Tarea.Estado.PENDIENTE, Tarea.Estado.EN_PROGRESO],
+        fecha__lte=hoy,
+    ).order_by("fecha", "hora_programada", "titulo")[:10]
+    for tarea in tareas_pendientes:
+        clave = f"tarea:{tarea.pk}:{tarea.fecha.isoformat()}"
+        activas.add(clave)
+        atrasada = tarea.fecha < hoy
+        hora_txt = f" a las {tarea.hora_programada:%H:%M}" if tarea.hora_programada else ""
+        Notificacion.objects.update_or_create(
+            usuario=user,
+            clave=clave,
+            defaults={
+                "tipo": Notificacion.Tipo.TAREA,
+                "titulo": "Tarea atrasada" if atrasada else "Tarea para hoy",
+                "mensaje": f"{tarea.titulo} ({tarea.fecha:%d/%m/%Y}{hora_txt}).",
+                "url": "/tareas/",
+            },
+        )
+
     # Las alertas automáticas que dejaron de aplicar no deben seguir pendientes.
-    prefijos = ("pago:", "presupuesto:", "recomendacion:")
+    prefijos = ("pago:", "presupuesto:", "recomendacion:", "tarea:")
     obsoletas = Notificacion.objects.filter(usuario=user, leida=False).filter(
         Q(clave__startswith=prefijos[0])
         | Q(clave__startswith=prefijos[1])
         | Q(clave__startswith=prefijos[2])
+        | Q(clave__startswith=prefijos[3])
     )
     if activas:
         obsoletas.exclude(clave__in=activas).update(leida=True, leida_en=timezone.now())
@@ -1062,4 +1087,136 @@ def calcular_interes_implicito_deuda(capital_original, total_a_pagar, numero_cuo
         "tasa_mensual": tasa_mensual,
         "tasa_anual_nominal": tasa_anual_nominal,
         "tasa_efectiva_anual": tasa_efectiva_anual,
+    }
+
+
+def _format_task_summary_line(tarea):
+    hora_txt = f" · {tarea.hora_programada:%H:%M}" if tarea.hora_programada else ""
+    prio_txt = " [ALTA]" if tarea.prioridad == Tarea.Prioridad.ALTA else ""
+    return f"• {tarea.titulo}{hora_txt}{prio_txt}"
+
+
+def enviar_recordatorios_tareas_telegram(
+    *,
+    ahora=None,
+    usuario=None,
+    hora_resumen="07:30",
+    ventana_minutos=15,
+    solo_resumen=False,
+    solo_previos=False,
+    dry_run=False,
+):
+    """Envía por Telegram el resumen matutino de tareas y los avisos previos a hora_programada."""
+    from .telegram_config import (
+        TelegramError,
+        get_telegram_runtime_config,
+        resolve_user_telegram_config,
+        send_telegram_message,
+    )
+
+    config = get_telegram_runtime_config()
+    if not config.enabled or not config.token:
+        return {"resumenes_enviados": 0, "recordatorios_enviados": 0, "errores": 0}
+
+    ahora = timezone.localtime(ahora) if ahora else timezone.localtime()
+    hoy = ahora.date()
+    tz = timezone.get_current_timezone()
+    resume_time = hora_resumen if isinstance(hora_resumen, time) else time.fromisoformat(str(hora_resumen))
+    ventana = max(1, int(ventana_minutos or 15))
+
+    usuarios = (
+        [usuario]
+        if usuario is not None
+        else list(get_user_model().objects.filter(is_active=True).select_related("perfil"))
+    )
+
+    resumenes_enviados = 0
+    recordatorios_enviados = 0
+    errores = 0
+
+    for user in usuarios:
+        user_config = resolve_user_telegram_config(user, config=config)
+        if not user_config:
+            continue
+
+        if not solo_previos and ahora.time() >= resume_time:
+            perfil, _ = PerfilUsuario.objects.get_or_create(usuario=user)
+            if perfil.ultimo_resumen_tareas_telegram != hoy:
+                pendientes = list(
+                    Tarea.objects.filter(
+                        usuario=user,
+                        estado__in=[Tarea.Estado.PENDIENTE, Tarea.Estado.EN_PROGRESO],
+                        fecha__lte=hoy,
+                    ).order_by("fecha", "hora_programada", "-prioridad", "titulo")
+                )
+                if pendientes:
+                    atrasadas = [t for t in pendientes if t.fecha < hoy]
+                    de_hoy = [t for t in pendientes if t.fecha == hoy]
+                    lines = [f"📋 Tareas pendientes ({hoy:%d/%m/%Y})"]
+                    if de_hoy:
+                        lines.append("\nPara hoy:")
+                        lines.extend(_format_task_summary_line(t) for t in de_hoy[:15])
+                    if atrasadas:
+                        lines.append("\nAtrasadas:")
+                        lines.extend(
+                            f"• {t.titulo} ({t.fecha:%d/%m})"
+                            + (f" · {t.hora_programada:%H:%M}" if t.hora_programada else "")
+                            for t in atrasadas[:10]
+                        )
+                    message = "\n".join(lines)
+                    if dry_run:
+                        resumenes_enviados += 1
+                    else:
+                        try:
+                            if send_telegram_message(message, config=user_config):
+                                perfil.ultimo_resumen_tareas_telegram = hoy
+                                perfil.save(update_fields=["ultimo_resumen_tareas_telegram", "actualizado"])
+                                resumenes_enviados += 1
+                        except TelegramError:
+                            errores += 1
+
+        if not solo_resumen:
+            proximas = Tarea.objects.filter(
+                usuario=user,
+                estado__in=[Tarea.Estado.PENDIENTE, Tarea.Estado.EN_PROGRESO],
+                hora_programada__isnull=False,
+                recordatorio_minutos_antes__isnull=False,
+                recordatorio_previo_enviado_en__isnull=True,
+                fecha__in=[hoy, hoy + timedelta(days=1)],
+            ).order_by("fecha", "hora_programada")
+            for tarea in proximas:
+                scheduled_dt = timezone.make_aware(datetime.combine(tarea.fecha, tarea.hora_programada), tz)
+                trigger_dt = scheduled_dt - timedelta(minutes=tarea.recordatorio_minutos_antes)
+                deadline_dt = scheduled_dt + timedelta(minutes=ventana)
+                if not (trigger_dt <= ahora <= deadline_dt):
+                    continue
+                cuando_txt = (
+                    "es la hora programada"
+                    if tarea.recordatorio_minutos_antes == 0
+                    else f"en {tarea.recordatorio_minutos_antes} min"
+                )
+                lines = [
+                    "⏰ Recordatorio de tarea",
+                    f"• {tarea.titulo}",
+                    f"• Programada: {tarea.fecha:%d/%m/%Y} a las {tarea.hora_programada:%H:%M} ({cuando_txt})",
+                    f"• Prioridad: {tarea.get_prioridad_display()}",
+                ]
+                if tarea.descripcion:
+                    lines.append(f"• Nota: {tarea.descripcion[:140]}")
+                message = "\n".join(lines)
+                if dry_run:
+                    recordatorios_enviados += 1
+                else:
+                    try:
+                        if send_telegram_message(message, config=user_config):
+                            tarea.recordatorio_previo_enviado_en = ahora
+                            tarea.save(update_fields=["recordatorio_previo_enviado_en", "actualizado"])
+                            recordatorios_enviados += 1
+                    except TelegramError:
+                        errores += 1
+
+    return {
+        "resumenes_enviados": resumenes_enviados,
+        "recordatorios_enviados": recordatorios_enviados,
+        "errores": errores,
     }
