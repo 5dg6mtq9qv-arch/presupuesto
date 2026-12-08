@@ -155,8 +155,8 @@ def calendario(request):
             continue
         visible_start = max(start, selected)
         visible_end = min(max(end, start), month_end)
-        task.gantt_left = round((visible_start - selected).days * 100 / month_days, 2)
-        task.gantt_width = max(2.5, round(((visible_end - visible_start).days + 1) * 100 / month_days, 2))
+        task.gantt_left = f"{(visible_start - selected).days * 100 / month_days:.2f}"
+        task.gantt_width = f"{max(2.5, ((visible_end - visible_start).days + 1) * 100 / month_days):.2f}"
         gantt.append(task)
     days = list(range(1, month_days + 1))
     return render(request, "organizacion/calendario.html", {
