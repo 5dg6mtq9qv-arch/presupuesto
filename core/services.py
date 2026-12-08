@@ -1097,7 +1097,16 @@ def _clean_task_detail(text, limit=140):
     return f"{cleaned[: limit - 1].rstrip()}…"
 
 
+def _task_absolute_url(path):
+    from django.conf import settings
+
+    base = str(getattr(settings, "SITE_BASE_URL", "") or "").rstrip("/")
+    return f"{base}{path}" if base else path
+
+
 def _format_task_summary_line(tarea):
+    from django.urls import reverse
+
     hora_txt = f" · {tarea.hora_programada:%H:%M}" if tarea.hora_programada else ""
     prio_txt = " [ALTA]" if tarea.prioridad == Tarea.Prioridad.ALTA else ""
     lines = [f"• {tarea.titulo}{hora_txt}{prio_txt}"]
@@ -1106,10 +1115,13 @@ def _format_task_summary_line(tarea):
     detail = _clean_task_detail(tarea.descripcion)
     if detail:
         lines.append(f"  Detalle: {detail}")
+    lines.append(f"  Ver: {_task_absolute_url(reverse('tarea_update', args=[tarea.pk]))}")
     return "\n".join(lines)
 
 
 def _format_org_task_summary_block(tarea, org_tarea_cls):
+    from django.urls import reverse
+
     dt_main = tarea.inicio_planificado or tarea.fecha_limite
     hora_txt = f" · {timezone.localtime(dt_main):%H:%M}" if dt_main else ""
     prio_txt = " [ALTA]" if tarea.prioridad in {org_tarea_cls.Prioridad.ALTA, org_tarea_cls.Prioridad.URGENTE} else ""
@@ -1131,6 +1143,7 @@ def _format_org_task_summary_block(tarea, org_tarea_cls):
     detail = _clean_task_detail(tarea.descripcion)
     if detail:
         lines.append(f"  Detalle: {detail}")
+    lines.append(f"  Ver: {_task_absolute_url(reverse('organizacion:tarea_detail', args=[tarea.pk]))}")
     return "\n".join(lines)
 
 
@@ -1296,6 +1309,9 @@ def enviar_recordatorios_tareas_telegram(
                 ]
                 if tarea.descripcion:
                     lines.append(f"• Nota: {tarea.descripcion[:140]}")
+                from django.urls import reverse
+
+                lines.append(f"🔗 Ver tarea: {_task_absolute_url(reverse('tarea_update', args=[tarea.pk]))}")
                 message = "\n".join(lines)
                 if dry_run:
                     recordatorios_enviados += 1
@@ -1351,6 +1367,9 @@ def enviar_recordatorios_tareas_telegram(
                 detail = _clean_task_detail(tarea.descripcion, limit=220)
                 if detail:
                     lines.append(f"📝 Detalle: {detail}")
+                from django.urls import reverse
+
+                lines.append(f"🔗 Ver tarea: {_task_absolute_url(reverse('organizacion:tarea_detail', args=[tarea.pk]))}")
                 message = "\n".join(lines)
                 if dry_run:
                     recordatorios_enviados += 1

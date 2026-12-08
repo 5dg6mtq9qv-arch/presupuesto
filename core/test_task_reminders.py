@@ -258,7 +258,7 @@ class TaskTelegramRemindersTests(TestCase):
         self.assertEqual(res["resumenes_enviados"], 1)
         self.assertEqual(res["recordatorios_enviados"], 1)
         messages_sent = [call.args[0] for call in mocked_send.call_args_list]
-        self.assertTrue(any("Sinchan" in msg and "Avance: 0%" in msg and "Detalle: Impresión 3D" in msg for msg in messages_sent))
-        self.assertTrue(any("Entregar pedido" in msg and "Inicio:" in msg and "Avance: 50%" in msg and "Detalle: Empacar" in msg for msg in messages_sent))
+        self.assertTrue(any("Sinchan" in msg and "Avance: 0%" in msg and "Detalle: Impresión 3D" in msg and "/organizacion/tareas/" in msg for msg in messages_sent))
+        self.assertTrue(any("Entregar pedido" in msg and "Inicio:" in msg and "Avance: 50%" in msg and "Detalle: Empacar" in msg and f"/organizacion/tareas/{org_upcoming.pk}/" in msg for msg in messages_sent))
         org_upcoming.refresh_from_db()
         self.assertIsNotNone(org_upcoming.recordatorio_previo_enviado_en)

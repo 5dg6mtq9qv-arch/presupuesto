@@ -66,6 +66,7 @@ ALLOWED_HOSTS = [
 CSRF_TRUSTED_ORIGINS = [
     "https://presupuesto.felixiot.site",
 ]
+SITE_BASE_URL = os.getenv("SITE_BASE_URL", CSRF_TRUSTED_ORIGINS[0]).rstrip("/")
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = os.getenv("DJANGO_SECURE_SSL_REDIRECT", "false").lower() in {"1", "true", "yes", "on"}
