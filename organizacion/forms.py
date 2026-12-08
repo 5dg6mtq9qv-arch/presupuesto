@@ -13,6 +13,11 @@ class UserForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if hasattr(self.instance, "usuario_id"):
             self.instance.usuario = user
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.CheckboxInput):
+                existing = field.widget.attrs.get("class", "")
+                if "form-check-input" not in existing.split():
+                    field.widget.attrs["class"] = f"{existing} form-check-input".strip()
 
 
 class AreaForm(UserForm):
