@@ -47,6 +47,12 @@
   .agenda-icon-btn{width:32px;height:32px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:.15s}
   .agenda-icon-btn:hover{border-color:#0eaa9b;color:#0f766e;background:#e9faf7}
   .agenda-icon-btn.complete:hover{border-color:#16a34a;color:#15803d;background:#dcfce7}
+  .agenda-sub-toggle{padding:5px 9px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .agenda-sub-toggle:hover{border-color:#0eaa9b;color:#0f766e;background:#e9faf7}
+  .agenda-subtasks{margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;display:grid;gap:6px}
+  .agenda-subtasks[hidden]{display:none}
+  .agenda-sub-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:#fff;border:1px solid #e2e8f0;font-size:12.5px}
+  .agenda-sub-row.done span{text-decoration:line-through;color:#64748b}
   .agenda-empty{padding:28px 16px;text-align:center;color:#64748b;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc}
 
   .gantt-panel{margin-top:18px;overflow:hidden}
@@ -145,17 +151,44 @@
                       </span>
                     </div>
                     <div class="agenda-progress" aria-hidden="true"><span style="width:{{ event.task.progreso }}%"></span></div>
+                    {% if event.subtask_total %}
+                      <div class="agenda-subtasks" hidden>
+                        {% for sub in event.subtasks %}
+                          <div class="agenda-sub-row{% if sub.estado == 'completada' %} done{% endif %}">
+                            <span>{% if sub.estado == 'completada' %}✓ {% endif %}{{ sub.titulo }}</span>
+                            <div class="agenda-actions">
+                              {% if sub.estado != 'en_progreso' and sub.estado != 'completada' %}
+                                <button type="button" class="agenda-icon-btn" style="width:26px;height:26px;" title="Iniciar subtarea" aria-label="Iniciar subtarea" data-quick-state="en_progreso" data-state-url="{% url 'organizacion:subtarea_estado' sub.pk %}">
+                                  <span class="material-symbols-outlined" style="font-size:16px;">play_arrow</span>
+                                </button>
+                              {% endif %}
+                              {% if sub.estado != 'completada' %}
+                                <button type="button" class="agenda-icon-btn complete" style="width:26px;height:26px;" title="Finalizar subtarea" aria-label="Finalizar subtarea" data-quick-state="completada" data-state-url="{% url 'organizacion:subtarea_estado' sub.pk %}">
+                                  <span class="material-symbols-outlined" style="font-size:16px;">check</span>
+                                </button>
+                              {% endif %}
+                            </div>
+                          </div>
+                        {% endfor %}
+                      </div>
+                    {% endif %}
                   </div>
                   <div class="agenda-actions">
-                    {% if event.task.estado != 'en_progreso' and event.task.estado != 'completada' %}
-                      <button type="button" class="agenda-icon-btn" title="Iniciar tarea" aria-label="Iniciar tarea" data-quick-state="en_progreso" data-state-url="{% url 'organizacion:tarea_estado' event.task.pk %}">
-                        <span class="material-symbols-outlined" style="font-size:18px;">play_arrow</span>
+                    {% if event.subtask_total %}
+                      <button type="button" class="agenda-sub-toggle" data-subtask-toggle>
+                        Subtareas ({{ event.subtask_done }}/{{ event.subtask_total }}) ▾
                       </button>
-                    {% endif %}
-                    {% if event.task.estado != 'completada' %}
-                      <button type="button" class="agenda-icon-btn complete" title="Marcar finalizada" aria-label="Marcar finalizada" data-quick-state="completada" data-state-url="{% url 'organizacion:tarea_estado' event.task.pk %}">
-                        <span class="material-symbols-outlined" style="font-size:18px;">check</span>
-                      </button>
+                    {% else %}
+                      {% if event.task.estado != 'en_progreso' and event.task.estado != 'completada' %}
+                        <button type="button" class="agenda-icon-btn" title="Iniciar tarea" aria-label="Iniciar tarea" data-quick-state="en_progreso" data-state-url="{% url 'organizacion:tarea_estado' event.task.pk %}">
+                          <span class="material-symbols-outlined" style="font-size:18px;">play_arrow</span>
+                        </button>
+                      {% endif %}
+                      {% if event.task.estado != 'completada' %}
+                        <button type="button" class="agenda-icon-btn complete" title="Marcar finalizada" aria-label="Marcar finalizada" data-quick-state="completada" data-state-url="{% url 'organizacion:tarea_estado' event.task.pk %}">
+                          <span class="material-symbols-outlined" style="font-size:18px;">check</span>
+                        </button>
+                      {% endif %}
                     {% endif %}
                   </div>
                 </article>
@@ -199,6 +232,13 @@
       card.addEventListener('dragend', () => {
         document.querySelectorAll('.cal-day').forEach(d => d.classList.remove('is-over'));
         dragged = null;
+      });
+    });
+
+    listEl.querySelectorAll('[data-subtask-toggle]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const box = btn.closest('.agenda-card')?.querySelector('.agenda-subtasks');
+        if (box) box.hidden = !box.hidden;
       });
     });
 

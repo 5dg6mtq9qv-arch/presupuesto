@@ -428,6 +428,12 @@ class OrganizationTests(TestCase):
         hidden_done = self.client.get(reverse("organizacion:calendario") + f"?mes={today:%Y-%m}&ocultar_finalizadas=1")
         self.assertNotContains(hidden_done, done_task.titulo)
 
+        parent = Tarea.objects.create(usuario=self.user, titulo="Con subtareas", fecha_planificada=today)
+        sub = Subtarea.objects.create(tarea=parent, titulo="Paso 1")
+        with_sub = self.client.get(reverse("organizacion:calendario") + f"?mes={today:%Y-%m}")
+        self.assertContains(with_sub, "Subtareas (0/1)")
+        self.assertContains(with_sub, reverse("organizacion:subtarea_estado", args=[sub.pk]))
+
     def test_task_can_be_deleted_from_board_endpoint(self):
         task = Tarea.objects.create(usuario=self.user, titulo="Eliminar")
         board = self.client.get(reverse("organizacion:tarea_list"))

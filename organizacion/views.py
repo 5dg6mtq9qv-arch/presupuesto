@@ -152,11 +152,16 @@ def calendario(request):
                             or (not end_at and end_day and end_day < today)
                         )
                     )
+                    active_subtasks = [s for s in task.subtareas.all() if s.estado != Subtarea.Estado.CANCELADA]
+                    subtask_done = sum(1 for s in active_subtasks if s.estado == Subtarea.Estado.COMPLETADA)
                     items.append({
                         "task": task,
                         "is_start": is_start,
                         "is_end": is_end,
                         "is_overdue": is_overdue,
+                        "subtasks": active_subtasks,
+                        "subtask_total": len(active_subtasks),
+                        "subtask_done": subtask_done,
                         "start_time": start_at.strftime("%H:%M") if start_at and is_start else "",
                         "end_time": end_at.strftime("%H:%M") if end_at and is_end else "",
                     })
