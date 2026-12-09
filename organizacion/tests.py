@@ -420,7 +420,7 @@ class OrganizationTests(TestCase):
         self.assertNotIn(",", gantt_task.gantt_left)
         self.assertNotIn(",", gantt_task.gantt_width)
         self.assertContains(response, "Ocultar finalizadas")
-        self.assertContains(response, "cal-day-modal")
+        self.assertContains(response, "cal-agenda-panel")
 
         done_task = Tarea.objects.create(usuario=self.user, titulo="Ya terminada", fecha_planificada=today, estado=Tarea.Estado.COMPLETADA)
         with_done = self.client.get(reverse("organizacion:calendario") + f"?mes={today:%Y-%m}")

@@ -177,9 +177,11 @@ def calendario(request):
         task.gantt_width = f"{max(2.5, ((visible_end - visible_start).days + 1) * 100 / month_days):.2f}"
         gantt.append(task)
     days = list(range(1, month_days + 1))
+    initial_day = today if (selected.year == today.year and selected.month == today.month) else selected
     return render(request, "organizacion/calendario.html", {
         "weeks": weeks, "gantt": gantt, "days": days, "selected": selected,
         "previous_month": previous_month, "next_month": next_month, "today": today,
+        "initial_day": initial_day,
         "hide_completed": hide_completed,
     })
 
