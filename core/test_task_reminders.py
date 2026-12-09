@@ -66,7 +66,7 @@ class TaskTelegramRemindersTests(TestCase):
         self.assertEqual(res_morning["resumenes_enviados"], 1)
         mocked_send.assert_called_once()
         sent_text = mocked_send.call_args.args[0]
-        self.assertIn("Revisar facturas · 10:00", sent_text)
+        self.assertIn("<b>Revisar facturas</b> · 10:00", sent_text)
         self.assertIn("Pagar planilla", sent_text)
         self.assertNotIn("Tarea ya lista", sent_text)
 
@@ -229,12 +229,15 @@ class TaskTelegramRemindersTests(TestCase):
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(mail.outbox[0].to, ["carlos@example.com"])
         self.assertIn("Pagar arriendo", mail.outbox[0].body)
+        self.assertTrue(any("<table" in alt[0] for alt in mail.outbox[0].alternatives))
 
     @patch("core.telegram_config.sync_telegram_links", return_value=0)
     @patch("core.telegram_config.send_telegram_message", return_value=True)
     def test_organizacion_overdue_and_scheduled_tasks_trigger_reminders(self, mocked_send, _mocked_sync):
         tz = timezone.get_current_timezone()
         overdue_dt = timezone.make_aware(datetime(2026, 12, 7, 11, 19), tz)
+        started_yesterday = timezone.make_aware(datetime(2026, 12, 7, 15, 0), tz)
+        future_deadline = timezone.make_aware(datetime(2026, 12, 12, 23, 59), tz)
         upcoming_dt = timezone.make_aware(datetime(2026, 12, 8, 15, 0), tz)
         OrgTarea.objects.create(
             usuario=self.user,
@@ -242,6 +245,15 @@ class TaskTelegramRemindersTests(TestCase):
             descripcion="Impresión 3D pendiente de entregar",
             fecha_limite=overdue_dt,
             estado=OrgTarea.Estado.BANDEJA,
+        )
+        OrgTarea.objects.create(
+            usuario=self.user,
+            titulo="Tesis en curso",
+            inicio_planificado=started_yesterday,
+            fecha_planificada=started_yesterday.date(),
+            fin_planificado=future_deadline,
+            fecha_limite=future_deadline,
+            estado=OrgTarea.Estado.EN_PROGRESO,
         )
         org_upcoming = OrgTarea.objects.create(
             usuario=self.user,
@@ -252,13 +264,19 @@ class TaskTelegramRemindersTests(TestCase):
             recordatorio_minutos_antes=15,
         )
 
-        # 14:46 -> resumen diario incluye "Sinchan" vencida + aviso previo de "Entregar pedido"
+        # 14:46 -> resumen diario incluye "Sinchan" en Vencidas, "Tesis en curso" en En curso, y aviso previo de "Entregar pedido"
         now = timezone.make_aware(datetime(2026, 12, 8, 14, 46), tz)
         res = enviar_recordatorios_tareas_telegram(ahora=now, usuario=self.user)
         self.assertEqual(res["resumenes_enviados"], 1)
         self.assertEqual(res["recordatorios_enviados"], 1)
         messages_sent = [call.args[0] for call in mocked_send.call_args_list]
-        self.assertTrue(any("Sinchan" in msg and "Avance: 0%" in msg and "Detalle: Impresión 3D" in msg and "/organizacion/tareas/" in msg for msg in messages_sent))
+        summary_msg = next(msg for msg in messages_sent if "Tareas pendientes" in msg)
+        self.assertIn("🔴 Vencidas", summary_msg)
+        self.assertIn("⏳ En curso", summary_msg)
+        self.assertLess(summary_msg.index("Sinchan"), summary_msg.index("⏳ En curso"))
+        self.assertGreater(summary_msg.index("Tesis en curso"), summary_msg.index("⏳ En curso"))
+        self.assertIn("<b>Sinchan</b>", summary_msg)
+        self.assertIn(">Abrir</a>", summary_msg)
         self.assertTrue(any("Entregar pedido" in msg and "Inicio:" in msg and "Avance: 50%" in msg and "Detalle: Empacar" in msg and f"/organizacion/tareas/{org_upcoming.pk}/" in msg for msg in messages_sent))
         org_upcoming.refresh_from_db()
         self.assertIsNotNone(org_upcoming.recordatorio_previo_enviado_en)

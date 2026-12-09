@@ -101,19 +101,18 @@ def test_telegram_token(config=None):
     return _telegram_api_call(config, "getMe")
 
 
-def send_telegram_message(text, config=None):
+def send_telegram_message(text, config=None, *, parse_mode=None):
     config = config or get_telegram_runtime_config()
     if not config.configured:
         return False
-    _telegram_api_call(
-        config,
-        "sendMessage",
-        {
-            "chat_id": config.chat_id,
-            "text": str(text)[:4096],
-            "link_preview_options": {"is_disabled": True},
-        },
-    )
+    payload = {
+        "chat_id": config.chat_id,
+        "text": str(text)[:4096],
+        "link_preview_options": {"is_disabled": True},
+    }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    _telegram_api_call(config, "sendMessage", payload)
     return True
 
 

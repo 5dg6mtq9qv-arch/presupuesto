@@ -1,6 +1,7 @@
 import calendar
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from html import escape
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -1104,54 +1105,140 @@ def _task_absolute_url(path):
     return f"{base}{path}" if base else path
 
 
-def _format_task_summary_line(tarea):
+def _core_task_item(tarea):
     from django.urls import reverse
 
-    hora_txt = f" · {tarea.hora_programada:%H:%M}" if tarea.hora_programada else ""
-    prio_txt = " [ALTA]" if tarea.prioridad == Tarea.Prioridad.ALTA else ""
-    lines = [f"• {tarea.titulo}{hora_txt}{prio_txt}"]
-    inicio_txt = f"{tarea.fecha:%d/%m/%Y}" + (f" {tarea.hora_programada:%H:%M}" if tarea.hora_programada else "")
-    lines.append(f"  Inicio: {inicio_txt}")
-    detail = _clean_task_detail(tarea.descripcion)
-    if detail:
-        lines.append(f"  Detalle: {detail}")
-    lines.append(f"  Ver: {_task_absolute_url(reverse('tarea_update', args=[tarea.pk]))}")
-    return "\n".join(lines)
+    hora = f"{tarea.hora_programada:%H:%M}" if tarea.hora_programada else ""
+    inicio = f"{tarea.fecha:%d/%m/%Y}" + (f" {hora}" if hora else "")
+    return {
+        "titulo": tarea.titulo,
+        "hora": hora,
+        "prio": "ALTA" if tarea.prioridad == Tarea.Prioridad.ALTA else "",
+        "inicio": inicio,
+        "limite": "",
+        "estado": tarea.get_estado_display(),
+        "avance": 100 if tarea.estado == Tarea.Estado.COMPLETADA else (50 if tarea.estado == Tarea.Estado.EN_PROGRESO else 0),
+        "detalle": _clean_task_detail(tarea.descripcion, limit=90),
+        "url": _task_absolute_url(reverse("tarea_update", args=[tarea.pk])),
+    }
 
 
-def _format_org_task_summary_block(tarea, org_tarea_cls):
+def _org_task_item(tarea, org_tarea_cls):
     from django.urls import reverse
 
     dt_main = tarea.inicio_planificado or tarea.fecha_limite
-    hora_txt = f" · {timezone.localtime(dt_main):%H:%M}" if dt_main else ""
-    prio_txt = " [ALTA]" if tarea.prioridad in {org_tarea_cls.Prioridad.ALTA, org_tarea_cls.Prioridad.URGENTE} else ""
-    lines = [f"• {tarea.titulo}{hora_txt}{prio_txt}"]
-
-    date_parts = []
+    hora = f"{timezone.localtime(dt_main):%H:%M}" if dt_main else ""
     if tarea.inicio_planificado:
-        date_parts.append(f"Inicio: {timezone.localtime(tarea.inicio_planificado):%d/%m/%Y %H:%M}")
+        inicio = f"{timezone.localtime(tarea.inicio_planificado):%d/%m/%Y %H:%M}"
     elif tarea.fecha_planificada:
-        date_parts.append(f"Inicio: {tarea.fecha_planificada:%d/%m/%Y}")
-
+        inicio = f"{tarea.fecha_planificada:%d/%m/%Y}"
+    else:
+        inicio = ""
     end_dt = tarea.fin_planificado or tarea.fecha_limite
-    if end_dt:
-        date_parts.append(f"Límite: {timezone.localtime(end_dt):%d/%m/%Y %H:%M}")
+    limite = f"{timezone.localtime(end_dt):%d/%m/%Y %H:%M}" if end_dt else ""
+    return {
+        "titulo": tarea.titulo,
+        "hora": hora,
+        "prio": "ALTA" if tarea.prioridad in {org_tarea_cls.Prioridad.ALTA, org_tarea_cls.Prioridad.URGENTE} else "",
+        "inicio": inicio,
+        "limite": limite,
+        "estado": tarea.get_estado_display(),
+        "avance": tarea.progreso,
+        "detalle": _clean_task_detail(tarea.descripcion, limit=90),
+        "url": _task_absolute_url(reverse("organizacion:tarea_detail", args=[tarea.pk])),
+    }
 
-    if date_parts:
-        lines.append("  " + " | ".join(date_parts))
-    lines.append(f"  Estado: {tarea.get_estado_display()} · Avance: {tarea.progreso}%")
-    detail = _clean_task_detail(tarea.descripcion)
-    if detail:
-        lines.append(f"  Detalle: {detail}")
-    lines.append(f"  Ver: {_task_absolute_url(reverse('organizacion:tarea_detail', args=[tarea.pk]))}")
+
+def _render_telegram_summary(hoy, sections):
+    lines = [f"📋 <b>Tareas pendientes ({hoy:%d/%m/%Y})</b>"]
+    for title, items in sections:
+        if not items:
+            continue
+        lines.append(f"\n{title}")
+        for item in items:
+            hora_txt = f" · {escape(item['hora'])}" if item["hora"] else ""
+            prio_txt = " [ALTA]" if item["prio"] else ""
+            lines.append(
+                f"• <b>{escape(item['titulo'])}</b>{hora_txt}{prio_txt} ({escape(item['estado'])} · {item['avance']}%)"
+            )
+            meta = []
+            if item["limite"]:
+                meta.append(f"Límite: {escape(item['limite'])}")
+            elif item["inicio"]:
+                meta.append(f"Inicio: {escape(item['inicio'])}")
+            if item["detalle"]:
+                meta.append(escape(item["detalle"]))
+            meta.append(f"<a href=\"{escape(item['url'], quote=True)}\">Abrir</a>")
+            lines.append("  " + " · ".join(meta))
     return "\n".join(lines)
 
 
-def _send_task_alert(user, subject, message, *, user_config, send_telegram_fn):
+def _render_plain_summary(hoy, sections):
+    lines = [f"Tareas pendientes ({hoy:%d/%m/%Y})"]
+    for title, items in sections:
+        if not items:
+            continue
+        lines.append(f"\n{title}")
+        for item in items:
+            hora_txt = f" · {item['hora']}" if item["hora"] else ""
+            lines.append(f"• {item['titulo']}{hora_txt} ({item['estado']} · {item['avance']}%)")
+            meta = []
+            if item["inicio"]:
+                meta.append(f"Inicio: {item['inicio']}")
+            if item["limite"]:
+                meta.append(f"Límite: {item['limite']}")
+            if item["detalle"]:
+                meta.append(f"Detalle: {item['detalle']}")
+            meta.append(item["url"])
+            lines.append("  " + " | ".join(meta))
+    return "\n".join(lines)
+
+
+def _render_email_summary_html(hoy, sections):
+    parts = [
+        "<div style='font-family:Inter,Arial,sans-serif;color:#1e293b;max-width:760px;'>",
+        f"<h2 style='margin:0 0 12px;color:#0f172a;'>Tareas pendientes ({hoy:%d/%m/%Y})</h2>",
+    ]
+    for title, items in sections:
+        if not items:
+            continue
+        parts.append(f"<h3 style='margin:16px 0 8px;color:#0f172a;'>{escape(title)}</h3>")
+        parts.append(
+            "<table style='width:100%;border-collapse:collapse;font-size:13px;'>"
+            "<thead><tr style='background:#f1f5f9;text-align:left;'>"
+            "<th style='padding:8px;border:1px solid #e2e8f0;'>Tarea</th>"
+            "<th style='padding:8px;border:1px solid #e2e8f0;'>Inicio</th>"
+            "<th style='padding:8px;border:1px solid #e2e8f0;'>Límite</th>"
+            "<th style='padding:8px;border:1px solid #e2e8f0;'>Estado</th>"
+            "<th style='padding:8px;border:1px solid #e2e8f0;'>Enlace</th>"
+            "</tr></thead><tbody>"
+        )
+        for item in items:
+            det = f"<div style='color:#64748b;font-size:12px;'>{escape(item['detalle'])}</div>" if item["detalle"] else ""
+            parts.append(
+                "<tr>"
+                f"<td style='padding:8px;border:1px solid #e2e8f0;'><strong>{escape(item['titulo'])}</strong>{det}</td>"
+                f"<td style='padding:8px;border:1px solid #e2e8f0;white-space:nowrap;'>{escape(item['inicio'] or '—')}</td>"
+                f"<td style='padding:8px;border:1px solid #e2e8f0;white-space:nowrap;'>{escape(item['limite'] or '—')}</td>"
+                f"<td style='padding:8px;border:1px solid #e2e8f0;white-space:nowrap;'>{escape(item['estado'])} ({item['avance']}%)</td>"
+                f"<td style='padding:8px;border:1px solid #e2e8f0;white-space:nowrap;'><a href='{escape(item['url'], quote=True)}'>Abrir</a></td>"
+                "</tr>"
+            )
+        parts.append("</tbody></table>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def _send_task_alert(user, subject, message, *, user_config, send_telegram_fn, telegram_html=None, email_html=None):
     from django.conf import settings
     from django.core.mail import send_mail
 
     if user_config:
+        if telegram_html:
+            try:
+                return ("telegram", bool(send_telegram_fn(telegram_html, config=user_config, parse_mode="HTML")))
+            except TypeError:
+                return ("telegram", bool(send_telegram_fn(telegram_html, config=user_config)))
         return ("telegram", bool(send_telegram_fn(message, config=user_config)))
     email = (getattr(user, "email", "") or "").strip()
     if email:
@@ -1160,6 +1247,7 @@ def _send_task_alert(user, subject, message, *, user_config, send_telegram_fn):
             message=message,
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipient_list=[email],
+            html_message=email_html,
             fail_silently=False,
         )
         return ("email", bool(sent))
@@ -1241,26 +1329,41 @@ def enviar_recordatorios_tareas_telegram(
                     ).order_by("inicio_planificado", "fecha_limite", "titulo")
                 )
                 org_hoy_ids = {t.pk for t in org_hoy}
-                org_atrasadas = [
+                org_vencidas = [
                     t
                     for t in org_activas.filter(
-                        Q(fecha_limite__lt=ahora) | Q(fecha_planificada__lt=hoy)
+                        Q(fecha_limite__lt=ahora)
+                        | (Q(fecha_limite__isnull=True) & Q(fecha_planificada__lt=hoy))
                     ).order_by("fecha_limite", "fecha_planificada", "titulo")
                     if t.pk not in org_hoy_ids
                 ]
-                if pendientes or org_hoy or org_atrasadas:
+                org_vencidas_ids = {t.pk for t in org_vencidas}
+                org_en_curso = [
+                    t
+                    for t in org_activas.filter(
+                        Q(fecha_limite__gte=ahora)
+                        & (Q(fecha_planificada__lt=hoy) | Q(inicio_planificado__date__lt=hoy))
+                    ).order_by("fecha_limite", "titulo")
+                    if t.pk not in org_hoy_ids and t.pk not in org_vencidas_ids
+                ]
+                if pendientes or org_hoy or org_vencidas or org_en_curso:
                     atrasadas = [t for t in pendientes if t.fecha < hoy]
                     de_hoy = [t for t in pendientes if t.fecha == hoy]
-                    lines = [f"📋 Tareas pendientes ({hoy:%d/%m/%Y})"]
-                    if de_hoy or org_hoy:
-                        lines.append("\n🗓️ Para hoy:")
-                        lines.extend(_format_task_summary_line(t) for t in de_hoy[:15])
-                        lines.extend(_format_org_task_summary_block(t, OrgTarea) for t in org_hoy[:15])
-                    if atrasadas or org_atrasadas:
-                        lines.append("\n🔴 Atrasadas / vencidas:")
-                        lines.extend(_format_task_summary_line(t) for t in atrasadas[:10])
-                        lines.extend(_format_org_task_summary_block(t, OrgTarea) for t in org_atrasadas[:10])
-                    message = "\n".join(lines)
+                    hoy_items = [_core_task_item(t) for t in de_hoy[:15]] + [
+                        _org_task_item(t, OrgTarea) for t in org_hoy[:15]
+                    ]
+                    vencidas_items = [_core_task_item(t) for t in atrasadas[:10]] + [
+                        _org_task_item(t, OrgTarea) for t in org_vencidas[:10]
+                    ]
+                    en_curso_items = [_org_task_item(t, OrgTarea) for t in org_en_curso[:10]]
+                    sections = [
+                        ("🔴 Vencidas", vencidas_items),
+                        ("🗓️ Para hoy", hoy_items),
+                        ("⏳ En curso", en_curso_items),
+                    ]
+                    message = _render_plain_summary(hoy, sections)
+                    telegram_html = _render_telegram_summary(hoy, sections)
+                    email_html = _render_email_summary_html(hoy, sections)
                     if dry_run:
                         resumenes_enviados += 1
                     else:
@@ -1271,6 +1374,8 @@ def enviar_recordatorios_tareas_telegram(
                                 message,
                                 user_config=user_config,
                                 send_telegram_fn=send_telegram_message,
+                                telegram_html=telegram_html,
+                                email_html=email_html,
                             )
                             if ok:
                                 perfil.ultimo_resumen_tareas_telegram = hoy
