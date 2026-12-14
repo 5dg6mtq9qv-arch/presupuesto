@@ -116,8 +116,8 @@
     <p class="metric-help">Lo que realmente tienes ahora entre todas tus cuentas activas.</p>
   </section>
   <section class="panel panel-interactive metric blue">
-    <div class="metric-head"><span class="metric-icon"><span class="material-symbols-outlined">balance</span></span><div class="metric-copy"><div class="metric-label">Patrimonio neto</div><div class="metric-value">{{ patrimonio_neto }}</div></div></div>
-    <p class="metric-help">Disponible hoy menos el saldo completo de todas tus deudas activas.</p>
+    <div class="metric-head"><span class="metric-icon"><span class="material-symbols-outlined">balance</span></span><div class="metric-copy"><div class="metric-label">Lo que te queda tras deudas</div><div class="metric-value">{{ patrimonio_neto }}</div></div></div>
+    <p class="metric-help">Tu dinero disponible hoy menos el total que aún debes.</p>
   </section>
   <section class="panel panel-interactive metric green">
     <div class="metric-head"><span class="metric-icon"><span class="material-symbols-outlined">trending_up</span></span><div class="metric-copy"><div class="metric-label">Ingresos del mes</div><div class="metric-value">{{ ingresos }}</div></div></div>
@@ -125,7 +125,7 @@
   </section>
   <section class="panel panel-interactive metric orange">
     <div class="metric-head"><span class="metric-icon"><span class="material-symbols-outlined">trending_down</span></span><div class="metric-copy"><div class="metric-label">Gastos del mes</div><div class="metric-value">{{ gastos }}</div></div></div>
-    <p class="metric-help">Compras y pagos registrados como gastos reales.</p>
+    <p class="metric-help">Pagos y compras al contado o débito (las compras a crédito van en cuotas).</p>
   </section>
   <section class="panel panel-interactive metric blue">
     <div class="metric-head"><span class="metric-icon"><span class="material-symbols-outlined">donut_large</span></span><div class="metric-copy"><div class="metric-label">Ingresos utilizados</div><div class="metric-value">{{ uso_ingresos }}%</div></div></div>
@@ -163,8 +163,8 @@
   <div class="payment-overview">
     <div class="payment-overview-card"><small>Próximo vencimiento</small><strong>{{ proximos_pagos_tarjeta.0.fecha|date:"d M Y" }}</strong></div>
     <div class="payment-overview-card"><small>Pendiente este mes</small><strong>{{ tarjeta_vence_mes }}</strong></div>
-    <div class="payment-overview-card"><small>{{ inicio_mes_siguiente|date:"F Y" }}</small><strong>{{ tarjeta_vence_mes_siguiente }}</strong></div>
-    <div class="payment-overview-card"><small>Total futuro registrado</small><strong>{{ tarjeta_pendiente_futuro }}</strong></div>
+    <div class="payment-overview-card"><small>Cuotas de {{ inicio_mes_siguiente|date:"F Y" }}</small><strong>{{ tarjeta_vence_mes_siguiente }}</strong></div>
+    <div class="payment-overview-card"><small>Total futuro pendiente</small><strong>{{ tarjeta_pendiente_futuro }}</strong></div>
   </div>
   <div class="table-wrap">
     <table class="table table-hover align-middle mb-0 payment-table">
@@ -238,7 +238,7 @@
     <div class="chart-insights">
       <div class="chart-insight"><small>Total clasificado</small><strong data-expense-total>0,00</strong></div>
       <div class="chart-insight"><small>Categoría principal</small><strong data-expense-top>Sin datos</strong></div>
-      <div class="chart-insight"><small>Participación</small><strong data-expense-share>0%</strong></div>
+      <div class="chart-insight"><small>% del total</small><strong data-expense-share>0%</strong></div>
     </div>
     <div class="chart-box chart-box-small">
       <canvas id="gastosCategoriaChart"></canvas>
@@ -264,7 +264,7 @@
     <div class="chart-insights">
       <div class="chart-insight"><small>Presupuestado</small><strong data-budget-total>0,00</strong></div>
       <div class="chart-insight"><small>Consumido</small><strong data-budget-used>0,00</strong></div>
-      <div class="chart-insight" data-budget-alert-card><small>Categorías en alerta</small><strong data-budget-alerts>0</strong></div>
+      <div class="chart-insight" data-budget-alert-card><small>Al 80% o más del límite</small><strong data-budget-alerts>0</strong></div>
     </div>
     <div class="chart-box chart-box-small">
       <canvas id="presupuestoChart"></canvas>
@@ -364,7 +364,7 @@
 </div>
 
 <details class="panel calculation-details">
-  <summary><span><strong>Cómo se calculan estos valores</strong><small>Disponible, patrimonio, margen, deudas y resultado proyectado</small></span><span class="material-symbols-outlined">expand_more</span></summary>
+  <summary><span><strong>Cómo se calculan estos valores</strong><small>Disponible, lo que te queda tras deudas, margen, cuotas y cierre del mes</small></span><span class="material-symbols-outlined">expand_more</span></summary>
   <div class="table-wrap">
     <table class="table table-hover align-middle mb-0">
       <thead>
@@ -381,12 +381,12 @@
           <td class="amount"><strong>{{ calculo_balance.saldo_disponible }}</strong></td>
         </tr>
         <tr>
-          <td>Patrimonio neto</td>
+          <td>Lo que te queda tras deudas</td>
           <td>Disponible {{ calculo_balance.saldo_disponible }} - deudas activas totales {{ calculo_balance.saldo_deudas_total }}</td>
           <td class="amount"><strong>{{ calculo_balance.patrimonio_neto }}</strong></td>
         </tr>
         <tr>
-          <td>Margen antes de deudas</td>
+          <td>Lo que sobra antes de deudas</td>
           <td>Ingresos {{ calculo_balance.ingresos }} - gastos reales {{ calculo_balance.gastos }}</td>
           <td class="amount">{{ calculo_balance.margen }}</td>
         </tr>
@@ -401,7 +401,7 @@
           <td class="amount">{{ calculo_balance.cuotas_deuda }}</td>
         </tr>
         <tr>
-          <td><strong>Resultado proyectado del mes</strong></td>
+          <td><strong>Cómo cerrarías el mes</strong></td>
           <td>Margen {{ calculo_balance.margen }} - pagado {{ calculo_balance.pagos_deuda }} - pendiente {{ calculo_balance.cuotas_deuda }}</td>
           <td class="amount"><strong>{{ calculo_balance.posicion_neta }}</strong></td>
         </tr>

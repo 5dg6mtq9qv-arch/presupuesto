@@ -4195,11 +4195,11 @@ def analisis_financiero(request):
     estado = "Sin ingresos confirmados"
     if ingresos:
         if posicion_neta >= 0:
-            estado = "Resultado de caja positivo"
+            estado = "Te queda dinero este mes"
         elif margen >= 0:
-            estado = "Margen positivo; pagos de deuda altos"
+            estado = "Tus ingresos cubren gastos, pero las deudas pesan"
         else:
-            estado = "Gastos sobre ingresos"
+            estado = "Gastos por encima de tus ingresos"
 
     movimientos_confirmados_count = movimientos.count()
     sin_categoria_count = movimientos.filter(categoria__isnull=True).count()
@@ -4208,7 +4208,7 @@ def analisis_financiero(request):
     elif sin_categoria_count:
         calidad_datos = "Revisar movimientos sin categoría"
     elif movimientos_confirmados_count < 10:
-        calidad_datos = "Muestra limitada"
+        calidad_datos = "Aún hay pocos movimientos registrados"
     else:
         calidad_datos = "Datos completos para el periodo"
 

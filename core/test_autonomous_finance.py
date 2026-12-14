@@ -423,3 +423,62 @@ class AutonomousFinanceTests(TestCase):
         self.assertEqual(sim["resultado"]["balance_mensual_actual"], "450.00")
         self.assertEqual(sim["supuestos"]["tasa_interes_anual_referencia"], "48.00")
         self.assertGreater(Decimal(sim["resultado"]["interes_estimado_ahorrado"]), Decimal("0.00"))
+
+    def test_ia_ve_tareas_presupuesto_real_y_filtros_movimientos(self):
+        from .ai_assistant import query_budgets, query_movements, query_tasks
+        from .models import Etiqueta, PlantillaMovimiento
+        from organizacion.models import Tarea as OrgTarea
+
+        cat = Categoria.objects.create(usuario=self.user, nombre="Transporte", tipo=Categoria.Tipo.FINANZAS)
+        cuenta = CuentaFinanciera.objects.create(usuario=self.user, nombre="Banco", saldo_inicial="500.00")
+        metodo = MetodoPago.objects.create(usuario=self.user, nombre="Débito", tipo=MetodoPago.Tipo.DEBITO)
+        tag = Etiqueta.objects.create(usuario=self.user, nombre="Trabajo")
+
+        hoy = date.today()
+        PresupuestoMensual.objects.create(usuario=self.user, categoria=cat, anio=hoy.year, mes=hoy.month, monto="100.00")
+        mov = MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=cat,
+            cuenta=cuenta,
+            metodo_pago=metodo,
+            concepto="Uber aeropuerto",
+            monto="35.00",
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        mov.etiquetas.add(tag)
+        PlantillaMovimiento.objects.create(
+            usuario=self.user,
+            nombre="Uber diario",
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=cat,
+            cuenta=cuenta,
+            metodo_pago=metodo,
+            concepto="Uber",
+            monto="5.00",
+        )
+        OrgTarea.objects.create(
+            usuario=self.user,
+            titulo="Entrega 3D",
+            ingreso_estimado="80.00",
+            gasto_estimado="15.00",
+            estado=OrgTarea.Estado.EN_PROGRESO,
+        )
+
+        ctx = build_financial_context(self.user, today=hoy)
+        self.assertEqual(ctx["tareas_y_proyectos_organizacion"]["tareas_activas_total"], 1)
+        self.assertEqual(ctx["tareas_y_proyectos_organizacion"]["ingreso_estimado_en_tareas"], "80.00")
+        self.assertEqual(len(ctx["atajos_frecuentes"]), 1)
+        self.assertEqual(ctx["resumen_presupuestos_del_mes"]["detalle"][0]["gastado"], "35.00")
+
+        budgets = query_budgets(self.user, {"anio": hoy.year, "mes": hoy.month})
+        self.assertEqual(budgets["registros"][0]["gastado"], "35.00")
+        self.assertEqual(budgets["registros"][0]["restante"], "65.00")
+
+        filtered = query_movements(self.user, {"concepto": "aeropuerto", "etiqueta": "Trabajo"})
+        self.assertEqual(filtered["cantidad_total"], 1)
+
+        tasks = query_tasks(self.user, {"estado": "pendientes"})
+        self.assertEqual(tasks["cantidad_total"], 1)
+        self.assertEqual(tasks["registros"][0]["titulo"], "Entrega 3D")

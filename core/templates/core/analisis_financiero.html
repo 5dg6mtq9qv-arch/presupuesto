@@ -89,7 +89,7 @@
 <div class="wallet-hero">
   <div>
     <span class="badge rounded-pill {% if posicion_neta >= 0 %}text-bg-success{% else %}text-bg-warning{% endif %} mb-2">{{ estado }}</span>
-    <h2>{% if vista == "caja" %}Resultado de caja{% else %}Resultado de consumo{% endif %}: <span class="{% if posicion_neta >= 0 %}text-success{% else %}text-warning{% endif %}">{{ posicion_neta }}</span></h2>
+    <h2>{% if vista == "caja" %}Dinero real que te quedó{% else %}Balance de compras (incl. tarjeta){% endif %}: <span class="{% if posicion_neta >= 0 %}text-success{% else %}text-warning{% endif %}">{{ posicion_neta }}</span></h2>
     <p class="mb-2 text-muted">
       {% if vista == "caja" %}
         Dinero efectivamente recibido y pagado; las compras a crédito se reflejan al pagar sus cuotas.
@@ -108,33 +108,37 @@
   <section class="panel metric green">
     <div class="metric-label">Lo que entró</div>
     <div class="metric-value">{{ ingresos }}</div>
+    <p class="metric-help">Ingresos confirmados en el periodo (sin ajustes de saldo).</p>
   </section>
   <section class="panel metric orange">
     <div class="metric-label">{% if vista == "caja" %}Lo que gastaste (pagado){% else %}Lo que compraste (incl. tarjeta){% endif %}</div>
     <div class="metric-value">{{ gastos }}</div>
+    <p class="metric-help">{% if vista == "caja" %}Salidas reales de dinero (las compras a crédito entran al pagar cuotas).{% else %}Todas las compras realizadas en el periodo, incluidas las de tarjeta.{% endif %}</p>
   </section>
   <section class="panel metric blue">
-    <div class="metric-label">Cuánto de tu ingreso gastaste</div>
+    <div class="metric-label">Ingresos utilizados</div>
     <div class="metric-value">{{ uso_ingresos }}%</div>
+    <p class="metric-help">Porcentaje de lo que entró que se fue en gastos (si pasa de 100%, gastaste de más).</p>
   </section>
   <section class="panel metric gray">
     <div class="metric-label">Pagado a deudas {% if vista == "consumo" %}(informativo){% endif %}</div>
     <div class="metric-value">{{ pagos_total }}</div>
+    <p class="metric-help">{% if vista == "consumo" %}Solo informativo aquí porque la compra original ya se contó arriba.{% else %}Cuotas y abonos de deuda ya pagados en este periodo.{% endif %}</p>
   </section>
 </div>
 
 <section class="panel">
   <div class="panel-heading">
     <div>
-      <h2>Capital y solvencia actual</h2>
-      <p class="muted mb-0">Posición patrimonial hoy y proyección de capital a 3 meses según compromisos registrados (sin ajustes de saldo como ingresos o gastos).</p>
+      <h2>Tu dinero y deudas hoy</h2>
+      <p class="muted mb-0">Tu dinero disponible hoy frente a tus deudas y cómo cambiaría en 3 meses según tus pagos registrados.</p>
     </div>
   </div>
   <div class="status-list">
-    <span><strong class="amount">{{ capital_resumen.saldo_disponible }}</strong> capital líquido en cuentas</span>
+    <span><strong class="amount">{{ capital_resumen.saldo_disponible }}</strong> dinero disponible en tus cuentas</span>
     <span><strong class="amount">{{ capital_resumen.saldo_deudas }}</strong> saldo total en deudas activas</span>
-    <span><strong class="amount {% if capital_resumen.patrimonio_neto >= 0 %}text-success{% else %}text-warning{% endif %}">{{ capital_resumen.patrimonio_neto }}</strong> patrimonio neto</span>
-    <span><strong class="amount {% if capital_resumen.saldo_proyectado_3m >= 0 %}text-success{% else %}text-danger{% endif %}">{{ capital_resumen.saldo_proyectado_3m }}</strong> capital proyectado en 3 meses</span>
+    <span><strong class="amount {% if capital_resumen.patrimonio_neto >= 0 %}text-success{% else %}text-warning{% endif %}">{{ capital_resumen.patrimonio_neto }}</strong> lo que te queda tras deudas</span>
+    <span><strong class="amount {% if capital_resumen.saldo_proyectado_3m >= 0 %}text-success{% else %}text-danger{% endif %}">{{ capital_resumen.saldo_proyectado_3m }}</strong> saldo estimado en 3 meses</span>
   </div>
 </section>
 
@@ -142,14 +146,14 @@
   <div class="panel-heading">
     <div>
       <h2>Comparación con el periodo anterior</h2>
-      <p class="muted mb-0">Rango equivalente: {{ comparacion.fecha_inicio }}–{{ comparacion.fecha_fin }}, con los mismos filtros y lectura.</p>
+      <p class="muted mb-0">Rango equivalente: {{ comparacion.fecha_inicio }}–{{ comparacion.fecha_fin }}, con los mismos filtros y tipo de vista.</p>
     </div>
   </div>
   <div class="status-list">
-    <span><strong>{{ comparacion.resultado }}</strong> resultado anterior</span>
-    <span><strong class="{% if comparacion.diferencia_resultado >= 0 %}text-success{% else %}text-danger{% endif %}">{{ comparacion.diferencia_resultado }}</strong> variación del resultado</span>
-    <span><strong class="{% if comparacion.diferencia_ingresos >= 0 %}text-success{% else %}text-warning{% endif %}">{{ comparacion.diferencia_ingresos }}</strong> variación de ingresos</span>
-    <span><strong class="{% if comparacion.diferencia_gastos <= 0 %}text-success{% else %}text-warning{% endif %}">{{ comparacion.diferencia_gastos }}</strong> variación de gastos</span>
+    <span><strong>{{ comparacion.resultado }}</strong> lo que te quedó antes</span>
+    <span><strong class="{% if comparacion.diferencia_resultado >= 0 %}text-success{% else %}text-danger{% endif %}">{{ comparacion.diferencia_resultado }}</strong> cambio en lo que te quedó</span>
+    <span><strong class="{% if comparacion.diferencia_ingresos >= 0 %}text-success{% else %}text-warning{% endif %}">{{ comparacion.diferencia_ingresos }}</strong> cambio en ingresos</span>
+    <span><strong class="{% if comparacion.diferencia_gastos <= 0 %}text-success{% else %}text-warning{% endif %}">{{ comparacion.diferencia_gastos }}</strong> cambio en gastos</span>
   </div>
 </section>
 
@@ -244,7 +248,7 @@
           <td class="amount">{{ calculo_balance.gastos }}</td>
         </tr>
         <tr>
-          <td>Margen operativo</td>
+          <td>Lo que sobra antes de deudas</td>
           <td>Ingresos {{ calculo_balance.ingresos }} - gastos {{ calculo_balance.gastos }}</td>
           <td class="amount">{{ calculo_balance.margen }}</td>
         </tr>
@@ -254,19 +258,19 @@
           <td class="amount">{{ calculo_balance.pagos_confirmados }}</td>
         </tr>
         <tr>
-          <td><strong>Resultado de caja</strong></td>
-          <td>Margen {{ calculo_balance.margen }} - pagos aplicados en esta lectura {{ calculo_balance.pagos_aplicados }}</td>
+          <td><strong>Dinero real que te quedó</strong></td>
+          <td>Lo que sobra {{ calculo_balance.margen }} - pagos aplicados en esta vista {{ calculo_balance.pagos_aplicados }}</td>
           <td class="amount"><strong>{{ calculo_balance.resultado_real }}</strong></td>
         </tr>
         <tr>
-          <td>Escenario previsto al corte</td>
+          <td>Estimación al final del periodo</td>
           <td>Resultado real + ingresos recurrentes pendientes {{ calculo_balance.ingresos_programados }} - gastos recurrentes pendientes {{ calculo_balance.gastos_programados }} - {{ calculo_balance.cuotas_deuda_count }} cuotas pendientes por {{ calculo_balance.obligaciones }}.</td>
           <td class="amount">{{ calculo_balance.posicion_neta }}</td>
         </tr>
         {% if calculo_balance.ajustes_ingreso or calculo_balance.ajustes_gasto %}
           <tr>
-            <td>Ajustes de saldo (excluidos)</td>
-            <td>Correcciones contables de saldo registradas en el periodo (no cuentan como ingresos ni gastos reales).</td>
+            <td>Ajustes manuales de saldo (excluidos)</td>
+            <td>Correcciones manuales de saldo en tus cuentas (no cuentan como ingresos ni gastos reales).</td>
             <td class="amount">+{{ calculo_balance.ajustes_ingreso }} / -{{ calculo_balance.ajustes_gasto }}</td>
           </tr>
         {% endif %}
@@ -283,10 +287,10 @@
     </div>
   </div>
   <div class="status-list">
-    <span><strong>{{ margen }}</strong> margen operativo confirmado</span>
-    <span><strong>{{ posicion_neta }}</strong> resultado de caja confirmado</span>
-    <span><strong>{{ resultado_esperado }}</strong> escenario previsto al cierre del corte</span>
-    <span><strong>{{ saldo_deudas }}</strong> saldo pendiente activo</span>
+    <span><strong>{{ margen }}</strong> lo que sobra antes de deudas</span>
+    <span><strong>{{ posicion_neta }}</strong> dinero real que te quedó</span>
+    <span><strong>{{ resultado_esperado }}</strong> cómo cerrarías el periodo</span>
+    <span><strong>{{ saldo_deudas }}</strong> saldo total en deudas activas</span>
     {% if top_categoria %}
       <span><strong>{{ top_categoria.categoria }}</strong> categoría con más gasto</span>
     {% else %}

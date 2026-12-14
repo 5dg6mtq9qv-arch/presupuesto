@@ -24,15 +24,19 @@ from .forms import DeudaForm, MovimientoFinancieroForm
 from .models import (
     Acreedor,
     BorradorMovimientoIA,
+    CapturaComprobante,
     Categoria,
     CuentaFinanciera,
     Deuda,
     Etiqueta,
+    ImportacionBancaria,
     MetodoPago,
     MovimientoFinanciero,
     MovimientoRecurrente,
+    Notificacion,
     PagoDeuda,
     PerfilUsuario,
+    PlantillaMovimiento,
     PresupuestoMensual,
     RegistroAuditoria,
     TransferenciaCuenta,
@@ -642,6 +646,10 @@ def build_financial_context(user, today=None):
     )
     overdue_total = overdue.aggregate(total=Sum("monto"))["total"] or Decimal("0")
     overdue_count = overdue.count()
+    overdue_rows = list(
+        overdue.select_related("deuda")
+        .order_by("fecha", "deuda__acreedor", "cuota_numero")[:10]
+    )
     scheduled_movements = movimientos_recurrentes_programados(
         user,
         today + timedelta(days=1),
@@ -771,6 +779,72 @@ def build_financial_context(user, today=None):
         available_balance + scheduled_income_total - scheduled_expense_total - upcoming_total
     )
     projected_coverage_gap = max(Decimal("0"), -projected_balance_after_commitments)
+
+    all_budget_details = []
+    for item in month_budgets:
+        category_ids = [item.categoria_id]
+        if not item.categoria.parent_id:
+            category_ids.extend(item.categoria.subcategorias.values_list("pk", flat=True))
+        used = consumption_expenses.filter(categoria_id__in=category_ids).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        remaining = max(Decimal("0"), item.monto - used)
+        pct = (used / item.monto * Decimal("100")) if item.monto > 0 else Decimal("0")
+        estado = "superado" if used >= item.monto else ("cerca_del_limite" if pct >= Decimal("80") else "en_rango")
+        all_budget_details.append(
+            {
+                "categoria": _category_label(item.categoria),
+                "presupuesto": _money(item.monto),
+                "gastado": _money(used),
+                "restante": _money(remaining),
+                "porcentaje_utilizado": f"{pct:.1f}",
+                "estado": estado,
+            }
+        )
+
+    from organizacion.models import Proyecto as OrgProyecto, Tarea as OrgTarea
+
+    org_active_tasks = OrgTarea.objects.filter(usuario=user).exclude(
+        estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA]
+    )
+    org_overdue_count = org_active_tasks.filter(
+        Q(fecha_limite__lt=timezone.now()) | (Q(fecha_limite__isnull=True) & Q(fecha_planificada__lt=today))
+    ).count()
+    org_upcoming_tasks = list(
+        org_active_tasks.filter(
+            Q(fecha_planificada__lte=today + timedelta(days=30))
+            | Q(fecha_limite__date__lte=today + timedelta(days=30))
+            | Q(ingreso_estimado__isnull=False)
+            | Q(gasto_estimado__isnull=False)
+        ).order_by("fecha_limite", "fecha_planificada", "titulo")[:10]
+    )
+    org_est_income = org_active_tasks.aggregate(total=Sum("ingreso_estimado"))["total"] or Decimal("0")
+    org_est_expense = org_active_tasks.aggregate(total=Sum("gasto_estimado"))["total"] or Decimal("0")
+    org_projects = list(
+        OrgProyecto.objects.filter(usuario=user, estado=OrgProyecto.Estado.ACTIVO)
+        .select_related("area", "presupuesto__categoria")[:8]
+    )
+    recent_transfers = list(
+        TransferenciaCuenta.objects.filter(usuario=user, fecha__range=(start, today))
+        .select_related("cuenta_origen", "cuenta_destino")
+        .order_by("-fecha", "-creado")[:8]
+    )
+    frequent_templates = list(
+        PlantillaMovimiento.objects.filter(usuario=user)
+        .select_related("categoria", "cuenta", "metodo_pago")
+        .order_by("-veces_usado", "nombre")[:10]
+    )
+    pending_imports_count = ImportacionBancaria.objects.filter(
+        usuario=user,
+        estado=ImportacionBancaria.Estado.PREVISUALIZADA,
+    ).count()
+    pending_receipts_count = CapturaComprobante.objects.filter(
+        usuario=user,
+        estado__in=[
+            CapturaComprobante.Estado.ANALIZADA,
+            CapturaComprobante.Estado.BORRADOR,
+            CapturaComprobante.Estado.ERROR,
+        ],
+    ).count()
+    unread_notifications_count = Notificacion.objects.filter(usuario=user, leida=False).count()
 
     return {
         "moneda": "USD",
@@ -967,7 +1041,61 @@ def build_financial_context(user, today=None):
             "disponible_diario_total": _money(budget_daily_available),
             "dias_restantes_mes": days_remaining_month,
             "cobertura_del_gasto_porcentual": f"{budget_coverage_pct:.1f}",
+            "detalle": all_budget_details,
         },
+        "cuotas_vencidas_detalle": [
+            {
+                "acreedor": row.deuda.acreedor,
+                "concepto": row.deuda.concepto,
+                "cuota": row.cuota_numero,
+                "fecha": row.fecha.isoformat(),
+                "monto": _money(row.monto),
+            }
+            for row in overdue_rows
+        ],
+        "tareas_y_proyectos_organizacion": {
+            "tareas_activas_total": org_active_tasks.count(),
+            "tareas_vencidas": org_overdue_count,
+            "ingreso_estimado_en_tareas": _money(org_est_income),
+            "gasto_estimado_en_tareas": _money(org_est_expense),
+            "tareas_destacadas": [
+                {
+                    "titulo": t.titulo,
+                    "estado": t.estado,
+                    "progreso": t.progreso,
+                    "fecha_limite": timezone.localtime(t.fecha_limite).date().isoformat() if t.fecha_limite else None,
+                    "ingreso_estimado": _money(t.ingreso_estimado) if t.ingreso_estimado is not None else None,
+                    "gasto_estimado": _money(t.gasto_estimado) if t.gasto_estimado is not None else None,
+                }
+                for t in org_upcoming_tasks
+            ],
+            "proyectos_activos": [p.nombre for p in org_projects],
+        },
+        "transferencias_recientes": [
+            {
+                "fecha": tr.fecha.isoformat(),
+                "desde": tr.cuenta_origen.nombre,
+                "hacia": tr.cuenta_destino.nombre,
+                "monto": _money(tr.monto),
+            }
+            for tr in recent_transfers
+        ],
+        "pendientes_por_revisar": {
+            "importaciones_bancarias_por_confirmar": pending_imports_count,
+            "comprobantes_por_revisar": pending_receipts_count,
+            "notificaciones_sin_leer": unread_notifications_count,
+        },
+        "atajos_frecuentes": [
+            {
+                "nombre": tpl.nombre,
+                "tipo": tpl.tipo,
+                "monto": _money(tpl.monto) if tpl.monto is not None else None,
+                "concepto": tpl.concepto,
+                "categoria": _category_label(tpl.categoria) if tpl.categoria_id else "",
+                "cuenta": tpl.cuenta.nombre if tpl.cuenta_id else "",
+            }
+            for tpl in frequent_templates
+        ],
         "alertas_gastos_por_categoria": spending_alerts,
         "estructura_gasto_del_mes": {
             "gasto_fijo_recurrente": _money(recurring_consumption),
@@ -1053,6 +1181,25 @@ def query_movements(user, arguments):
     state = arguments.get("estado")
     if state in {MovimientoFinanciero.Estado.CONFIRMADO, MovimientoFinanciero.Estado.PENDIENTE}:
         queryset = queryset.filter(estado=state)
+    category_filter = str(arguments.get("categoria") or "").strip()
+    if category_filter:
+        queryset = queryset.filter(
+            Q(categoria__nombre__icontains=category_filter)
+            | Q(categoria__parent__nombre__icontains=category_filter)
+        )
+    account_filter = str(arguments.get("cuenta") or "").strip()
+    if account_filter:
+        queryset = queryset.filter(cuenta__nombre__icontains=account_filter)
+    tag_filter = str(arguments.get("etiqueta") or "").strip()
+    if tag_filter:
+        queryset = queryset.filter(etiquetas__nombre__icontains=tag_filter)
+    method_filter = str(arguments.get("metodo_pago") or "").strip()
+    if method_filter:
+        queryset = queryset.filter(metodo_pago__nombre__icontains=method_filter)
+    concept_filter = str(arguments.get("concepto") or "").strip()
+    if concept_filter:
+        queryset = queryset.filter(concepto__icontains=concept_filter)
+    queryset = queryset.distinct()
 
     count = queryset.count()
     incomes = queryset.filter(tipo=MovimientoFinanciero.Tipo.INGRESO).aggregate(total=Sum("monto"))["total"] or Decimal("0")
@@ -1295,20 +1442,82 @@ def query_budgets(user, arguments):
     count = queryset.count()
     total = queryset.aggregate(total=Sum("monto"))["total"] or Decimal("0")
     rows = list(queryset.select_related("categoria", "categoria__parent").order_by("-anio", "-mes", "categoria__nombre")[:_query_limit(arguments)])
+    registros = []
+    for item in rows:
+        category_ids = [item.categoria_id]
+        if not item.categoria.parent_id:
+            category_ids.extend(item.categoria.subcategorias.values_list("pk", flat=True))
+        spent = (
+            MovimientoFinanciero.objects.filter(
+                usuario=user,
+                tipo=MovimientoFinanciero.Tipo.GASTO,
+                estado=MovimientoFinanciero.Estado.CONFIRMADO,
+                ajuste_saldo__isnull=True,
+                fecha__year=item.anio,
+                fecha__month=item.mes,
+                categoria_id__in=category_ids,
+            ).aggregate(total=Sum("monto"))["total"]
+            or Decimal("0")
+        )
+        remaining = max(Decimal("0"), item.monto - spent)
+        pct = (spent / item.monto * Decimal("100")) if item.monto > 0 else Decimal("0")
+        estado = "superado" if spent >= item.monto else ("cerca_del_limite" if pct >= Decimal("80") else "en_rango")
+        registros.append(
+            {
+                "anio": item.anio,
+                "mes": item.mes,
+                "categoria": _category_label(item.categoria),
+                "monto": _money(item.monto),
+                "gastado": _money(spent),
+                "restante": _money(remaining),
+                "porcentaje_utilizado": f"{pct:.1f}",
+                "estado": estado,
+            }
+        )
     return {
         "anio": year,
         "mes": month,
         "cantidad_total": count,
         "monto_total": _money(total),
         "detalle_completo": count <= len(rows),
+        "registros": registros,
+    }
+
+
+def query_tasks(user, arguments):
+    from organizacion.models import Tarea as OrgTarea
+
+    queryset = OrgTarea.objects.filter(usuario=user).prefetch_related("subtareas")
+    state = str(arguments.get("estado") or "pendientes").strip().lower()
+    now = timezone.now()
+    today = timezone.localdate()
+    if state == "pendientes":
+        queryset = queryset.exclude(estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA])
+    elif state == "vencidas":
+        queryset = queryset.exclude(estado__in=[OrgTarea.Estado.COMPLETADA, OrgTarea.Estado.CANCELADA]).filter(
+            Q(fecha_limite__lt=now) | (Q(fecha_limite__isnull=True) & Q(fecha_planificada__lt=today))
+        )
+    elif state in set(OrgTarea.Estado.values):
+        queryset = queryset.filter(estado=state)
+    count = queryset.count()
+    rows = list(queryset.order_by("fecha_limite", "fecha_planificada", "titulo")[:_query_limit(arguments)])
+    return {
+        "estado_filtro": state,
+        "cantidad_total": count,
+        "detalle_completo": count <= len(rows),
         "registros": [
             {
-                "anio": item.anio,
-                "mes": item.mes,
-                "categoria": item.categoria.parent.nombre if item.categoria.parent_id else item.categoria.nombre,
-                "monto": _money(item.monto),
+                "titulo": t.titulo,
+                "estado": t.get_estado_display(),
+                "prioridad": t.get_prioridad_display(),
+                "progreso": t.progreso,
+                "inicio_planificado": timezone.localtime(t.inicio_planificado).isoformat() if t.inicio_planificado else None,
+                "fecha_limite": timezone.localtime(t.fecha_limite).isoformat() if t.fecha_limite else None,
+                "ingreso_estimado": _money(t.ingreso_estimado) if t.ingreso_estimado is not None else None,
+                "gasto_estimado": _money(t.gasto_estimado) if t.gasto_estimado is not None else None,
+                "detalle": t.descripcion[:160],
             }
-            for item in rows
+            for t in rows
         ],
     }
 
@@ -1649,19 +1858,36 @@ def prepare_quick_movement(user, arguments):
         raise ValueError("Indica brevemente el concepto del movimiento.")
     movement_date = _parse_tool_date(arguments.get("fecha"), "fecha") or timezone.localdate()
 
-    category, category_inferred = _infer_category(user, movement_type, concept, arguments.get("categoria") or "")
+    matched_template = PlantillaMovimiento.objects.filter(
+        usuario=user,
+        tipo=movement_type,
+    ).filter(
+        Q(concepto__iexact=concept) | Q(nombre__iexact=concept)
+    ).select_related("categoria", "cuenta", "metodo_pago").first()
+
+    raw_cat = arguments.get("categoria") or (
+        _category_label(matched_template.categoria) if matched_template and matched_template.categoria_id else ""
+    )
+    raw_account = arguments.get("cuenta") or (
+        matched_template.cuenta.nombre if matched_template and matched_template.cuenta_id else ""
+    )
+    raw_method = arguments.get("metodo_pago") or (
+        matched_template.metodo_pago.nombre if matched_template and matched_template.metodo_pago_id else ""
+    )
+
+    category, category_inferred = _infer_category(user, movement_type, concept, raw_cat)
     if not category:
         options = [_category_label(item) for item in Categoria.objects.filter(usuario=user, tipo=Categoria.Tipo.FINANZAS).select_related("parent")[:12]]
         return {"preparado": False, "requiere_dato": "categoria", "pregunta": "¿Qué categoría corresponde a este movimiento?", "opciones": options}
 
     payment_method, method_inferred = _infer_payment_method(
-        user, movement_type, category, None, arguments.get("metodo_pago") or ""
+        user, movement_type, category, None, raw_method
     )
     is_credit = movement_type == MovimientoFinanciero.Tipo.GASTO and payment_method and payment_method.tipo == MetodoPago.Tipo.CREDITO
     account = None
     account_inferred = False
     if not is_credit:
-        account, account_inferred = _infer_account(user, movement_type, category, concept, arguments.get("cuenta") or "")
+        account, account_inferred = _infer_account(user, movement_type, category, concept, raw_account)
         if not account:
             options = list(CuentaFinanciera.objects.filter(usuario=user, activa=True).values_list("nombre", flat=True)[:12])
             return {"preparado": False, "requiere_dato": "cuenta", "pregunta": "¿En qué cuenta ocurrió el movimiento?", "opciones": options}
@@ -2016,6 +2242,11 @@ AI_TOOLS = [
                     "fecha_fin": {"type": "string", "description": "Fecha inclusiva AAAA-MM-DD"},
                     "tipo": {"type": "string", "enum": ["ingreso", "gasto"]},
                     "estado": {"type": "string", "enum": ["confirmado", "pendiente"]},
+                    "categoria": {"type": "string", "description": "Nombre parcial o completo de categoría/subcategoría"},
+                    "cuenta": {"type": "string", "description": "Nombre parcial o completo de cuenta"},
+                    "etiqueta": {"type": "string", "description": "Nombre parcial o completo de etiqueta"},
+                    "metodo_pago": {"type": "string", "description": "Nombre parcial o completo de método de pago"},
+                    "concepto": {"type": "string", "description": "Texto a buscar en el concepto"},
                     "limite": {"type": "integer", "minimum": 1, "maximum": 50},
                 },
                 "additionalProperties": False,
@@ -2209,6 +2440,21 @@ AI_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "consultar_tareas",
+            "description": "Consulta las tareas de organización del usuario (pendientes, vencidas, completadas o todas) con su fecha límite, porcentaje de avance e ingresos/gastos estimados.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "estado": {"type": "string", "enum": ["pendientes", "vencidas", "bandeja", "en_progreso", "en_espera", "completada", "todas"]},
+                    "limite": {"type": "integer", "minimum": 1, "maximum": 50},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -2226,6 +2472,7 @@ TOOL_HANDLERS = {
     "consultar_pagos_deuda": query_debt_payments,
     "consultar_deudas": query_debts,
     "consultar_presupuestos": query_budgets,
+    "consultar_tareas": query_tasks,
     "consultar_cuentas": query_accounts,
     "consultar_transferencias": query_transfers,
     "consultar_movimientos_recurrentes": query_recurring_movements,
@@ -2703,6 +2950,8 @@ def ask_financial_assistant(user, question, history=None):
         "Habla en español natural, cálido y de tú a tú. Responde saludos y conversación casual brevemente, y pregunta en qué puedes ayudar. "
         "Explica cómo usar el sistema basándote solo en GUIA_DEL_SISTEMA; si algo no aparece allí, dilo sin inventar. "
         "Para preguntas financieras, empieza con la respuesta concreta; evita sonar burocrático o repetir la pregunta. "
+        "Habla siempre en español cotidiano para un usuario común sin conocimientos contables: traduce los nombres internos del contexto a palabras simples (por ejemplo di 'si sigues gastando a este ritmo' en vez de 'proyección lineal', 'dinero disponible' en vez de 'liquidez', 'lo que te faltaría si no entra más dinero' en vez de 'brecha de cobertura', 'gasto más alto de lo habitual' en vez de 'atípico por desviación absoluta mediana', y cuando la confianza sea baja explica simplemente que aún hay pocos meses registrados). "
+        "Puedes consultar también sus tareas, vencimientos y montos estimados en tareas con consultar_tareas o tareas_y_proyectos_organizacion, y avisar si hay pendientes_por_revisar (comprobantes o importaciones sin confirmar). "
         "Usa frases breves y, cuando haya varios registros, una lista fácil de leer. "
         "Para cifras y registros usa exclusivamente CONTEXTO_FINANCIERO y los resultados de herramientas. "
         "Distingue siempre datos registrados de estimaciones. Si haces una estimación, llámala estimación, muestra los supuestos y no la presentes como un vencimiento real. "

@@ -114,7 +114,7 @@
 
   <aside class="assistant-side-stack">
     <section class="panel">
-      <h2>Conciliar estado de tarjeta</h2>
+      <h2>Comparar estado de tarjeta / banco</h2>
       <p class="muted">Sube un PDF o varias fotos, elige acreedor y mes, y revisa qué gastos existen o faltan.</p>
       <a class="btn btn-outline-primary" href="{% url 'conciliacion_tarjeta_nueva' %}">Subir estado de cuenta</a>
     </section>
@@ -124,7 +124,7 @@
         <article class="assistant-rec">
           <div class="assistant-rec-head">
             <h3>{{ recomendacion.titulo }}</h3>
-            <span class="badge rounded-pill {% if recomendacion.prioridad >= 9 %}text-bg-danger{% elif recomendacion.prioridad >= 7 %}text-bg-warning{% else %}text-bg-primary{% endif %}">{{ recomendacion.confianza }}</span>
+            <span class="badge rounded-pill {% if recomendacion.prioridad >= 9 %}text-bg-danger{% elif recomendacion.prioridad >= 7 %}text-bg-warning{% else %}text-bg-primary{% endif %}" title="Nivel de confianza del cálculo según cuántos meses de datos tienes">Confianza: {{ recomendacion.confianza }}</span>
           </div>
           <p>{{ recomendacion.resumen }}</p>
           {% if recomendacion.acciones %}
@@ -177,7 +177,7 @@
       <div class="panel-heading"><div><h2>Prueba preguntando</h2><p class="muted mb-0">Consultas sobre el mes actual</p></div></div>
       <div class="assistant-suggestions">
         <button class="btn btn-outline-secondary assistant-suggestion" type="button" data-question="¿En qué categoría gasté más este mes?" {% if not ai_configured %}disabled{% endif %}>¿En qué gasté más?</button>
-        <button class="btn btn-outline-secondary assistant-suggestion" type="button" data-question="¿Cómo está mi balance de caja este mes?" {% if not ai_configured %}disabled{% endif %}>¿Cómo está mi balance?</button>
+        <button class="btn btn-outline-secondary assistant-suggestion" type="button" data-question="¿Cómo va mi dinero este mes?" {% if not ai_configured %}disabled{% endif %}>¿Cómo va mi dinero?</button>
         <button class="btn btn-outline-secondary assistant-suggestion" type="button" data-question="¿Qué debería revisar para reducir mis gastos?" {% if not ai_configured %}disabled{% endif %}>¿Dónde puedo reducir gastos?</button>
         <button class="btn btn-outline-secondary assistant-suggestion" type="button" data-question="¿Tengo pagos de deudas próximos?" {% if not ai_configured %}disabled{% endif %}>¿Qué pagos se aproximan?</button>
         <button class="btn btn-outline-secondary assistant-suggestion" type="button" data-question="Muéstrame mis últimos 10 gastos confirmados con fecha y categoría." {% if not ai_configured %}disabled{% endif %}>Ver gastos recientes</button>
