@@ -401,6 +401,36 @@
       <canvas id="categoryChart"></canvas>
     </div>
   </section>
+
+  <section class="panel chart-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>¿Cómo van bajando tus deudas?</h2>
+        <p class="muted mb-0" data-debt-summary>Cuotas pagadas cada mes frente al saldo que sigue pendiente.</p>
+      </div>
+    </div>
+    <div class="chart-box chart-box-small">
+      <canvas id="debtEvolutionChart"></canvas>
+    </div>
+  </section>
+
+  <section class="panel chart-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>¿Cómo pagas y en qué etiquetas?</h2>
+        <p class="muted mb-0" data-payment-tag-summary>Distribución por método de pago o por etiqueta en este periodo.</p>
+      </div>
+      <div class="chart-toolbar">
+        <div class="chart-control-group" aria-label="Cambiar entre métodos y etiquetas">
+          <button class="chart-control is-active" type="button" data-paytag-mode="metodos">Métodos de pago</button>
+          <button class="chart-control" type="button" data-paytag-mode="etiquetas">Etiquetas</button>
+        </div>
+      </div>
+    </div>
+    <div class="chart-box chart-box-small">
+      <canvas id="paymentTagChart"></canvas>
+    </div>
+  </section>
 </div>
 {% endblock %}
 
@@ -650,6 +680,70 @@
         ? `Con tus compromisos ya registrados, en 3 meses tendrías un saldo estimado de ${moneyFormatter.format(lastSaldo)}.`
         : `Atención: con tus compromisos ya registrados, en 3 meses tu saldo estimado caería a ${moneyFormatter.format(lastSaldo)}.`
     );
+
+    new Chart(document.getElementById("debtEvolutionChart"), {
+      type: "bar",
+      data: {
+        labels: data.deuda_6m.labels,
+        datasets: [
+          { label: "Pagado en el mes", data: data.deuda_6m.pagado, backgroundColor: "#14a89a", borderRadius: 7 },
+          { label: "Saldo pendiente", data: data.deuda_6m.pendiente, type: "line", borderColor: "#f59e0b", backgroundColor: "#f59e0b", tension: .25, borderWidth: 3 },
+        ],
+      },
+      options: moneyOptions,
+    });
+    const totalDebtPaid6m = sum(data.deuda_6m.pagado);
+    const latestDebtPending = Number((data.deuda_6m.pendiente || []).at(-1) || 0);
+    setSummary(
+      "[data-debt-summary]",
+      totalDebtPaid6m > 0 || latestDebtPending > 0
+        ? `En los últimos 6 meses pagaste ${moneyFormatter.format(totalDebtPaid6m)} a deudas y te queda ${moneyFormatter.format(latestDebtPending)} pendiente.`
+        : "No registras deudas activas ni pagos en los últimos 6 meses."
+    );
+
+    const payTagChart = new Chart(document.getElementById("paymentTagChart"), {
+      type: "bar",
+      data: {
+        labels: data.metodos_pago.labels,
+        datasets: [{ data: data.metodos_pago.values, backgroundColor: "#2563eb", borderRadius: 6 }],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => moneyFormatter.format(ctx.parsed.x) } } },
+        scales: { x: { beginAtZero: true, ticks: { callback: v => moneyFormatter.format(v) } }, y: { ticks: { autoSkip: false } } },
+      },
+    });
+    const updatePayTagSummary = (mode) => {
+      const source = mode === "etiquetas" ? data.etiquetas_gasto : data.metodos_pago;
+      const topLabel = (source.labels || [])[0];
+      const topVal = Number((source.values || [])[0] || 0);
+      setSummary(
+        "[data-payment-tag-summary]",
+        topLabel
+          ? (mode === "etiquetas"
+            ? `Etiqueta principal: ${topLabel} (${moneyFormatter.format(topVal)}).`
+            : `Método más usado: ${topLabel} (${moneyFormatter.format(topVal)}).`)
+          : (mode === "etiquetas" ? "Sin gastos con etiquetas en este periodo." : "Sin gastos registrados en este periodo.")
+      );
+    };
+    updatePayTagSummary("metodos");
+    document.querySelectorAll("[data-paytag-mode]").forEach(btn => btn.addEventListener("click", () => {
+      const mode = btn.dataset.paytagMode;
+      document.querySelectorAll("[data-paytag-mode]").forEach(b => b.classList.toggle("is-active", b === btn));
+      if (mode === "etiquetas") {
+        payTagChart.data.labels = data.etiquetas_gasto.labels;
+        payTagChart.data.datasets[0].data = data.etiquetas_gasto.values;
+        payTagChart.data.datasets[0].backgroundColor = data.etiquetas_gasto.colors;
+      } else {
+        payTagChart.data.labels = data.metodos_pago.labels;
+        payTagChart.data.datasets[0].data = data.metodos_pago.values;
+        payTagChart.data.datasets[0].backgroundColor = "#2563eb";
+      }
+      payTagChart.update();
+      updatePayTagSummary(mode);
+    }));
   })();
 </script>
 {% endblock %}

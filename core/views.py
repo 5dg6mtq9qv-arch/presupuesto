@@ -4339,6 +4339,44 @@ def analisis_financiero(request):
         trend6_gastos.append(float(m_out))
         trend6_ahorro.append(float(m_net))
 
+    # 6-month debt evolution: paid per month vs remaining balance at month end
+    deuda_6m_pagado = []
+    deuda_6m_pendiente = []
+    user_debts = Deuda.objects.filter(usuario=request.user).exclude(estado=Deuda.Estado.CANCELADA)
+    for offset in range(-5, 1):
+        m_start = add_months(trend6_end, offset)
+        m_end = m_start.replace(day=calendar.monthrange(m_start.year, m_start.month)[1])
+        m_paid = PagoDeuda.objects.filter(
+            deuda__usuario=request.user,
+            estado=PagoDeuda.Estado.CONFIRMADO,
+            fecha__range=(m_start, m_end),
+        ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        total_orig = user_debts.filter(fecha_inicio__lte=m_end).aggregate(total=Sum("monto_inicial"))["total"] or Decimal("0")
+        cum_paid = PagoDeuda.objects.filter(
+            deuda__usuario=request.user,
+            deuda__in=user_debts.filter(fecha_inicio__lte=m_end),
+            estado=PagoDeuda.Estado.CONFIRMADO,
+            fecha__lte=m_end,
+        ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        deuda_6m_pagado.append(float(m_paid))
+        deuda_6m_pendiente.append(float(max(Decimal("0"), total_orig - cum_paid)))
+
+    # Spending by payment method and by tag in selected period
+    metodo_rows = list(
+        gastos_confirmados_qs.annotate(
+            method_name=Coalesce("metodo_pago__nombre", Value("Sin método"))
+        )
+        .values("method_name")
+        .annotate(total=Sum("monto"))
+        .order_by("-total", "method_name")[:8]
+    )
+    tag_rows = list(
+        gastos_confirmados_qs.filter(etiquetas__isnull=False)
+        .values("etiquetas__nombre", "etiquetas__color")
+        .annotate(total=Sum("monto"))
+        .order_by("-total", "etiquetas__nombre")[:8]
+    )
+
     # Realistic 3-month variable-expense baseline + categories rising vs 3m avg
     var_start = add_months(hoy.replace(day=1), -3)
     var_end = hoy.replace(day=1) - timedelta(days=1)
@@ -4431,6 +4469,20 @@ def analisis_financiero(request):
             "margen": [item["margen"] for item in proyeccion],
             "saldo": [item["saldo"] for item in proyeccion],
             "saldo_realista": proyeccion_saldo_realista,
+        },
+        "deuda_6m": {
+            "labels": trend6_labels,
+            "pagado": deuda_6m_pagado,
+            "pendiente": deuda_6m_pendiente,
+        },
+        "metodos_pago": {
+            "labels": [row["method_name"] for row in metodo_rows],
+            "values": [float(row["total"]) for row in metodo_rows],
+        },
+        "etiquetas_gasto": {
+            "labels": [row["etiquetas__nombre"] for row in tag_rows],
+            "values": [float(row["total"]) for row in tag_rows],
+            "colors": [row["etiquetas__color"] or "#14a89a" for row in tag_rows],
         },
     }
 

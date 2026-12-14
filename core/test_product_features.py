@@ -567,3 +567,8 @@ class ProductFeaturesTests(TestCase):
         self.assertContains(fin_resp, "Categorías que subieron vs. tu promedio")
         self.assertEqual(len(fin_resp.context["chart_data"]["tendencia_6m"]["labels"]), 6)
         self.assertIn("saldo_realista", fin_resp.context["chart_data"]["proyeccion"])
+        self.assertEqual(len(fin_resp.context["chart_data"]["deuda_6m"]["labels"]), 6)
+        self.assertIn("metodos_pago", fin_resp.context["chart_data"])
+        self.assertIn("etiquetas_gasto", fin_resp.context["chart_data"])
+        self.assertContains(fin_resp, "debtEvolutionChart")
+        self.assertContains(fin_resp, "paymentTagChart")
