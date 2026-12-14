@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import ConfiguracionTelegram, Notificacion, PerfilUsuario, Tarea
-from .services import enviar_recordatorios_tareas_telegram, generar_notificaciones_usuario
+from .services import enviar_recordatorios_tareas_telegram, enviar_resumen_mensual_finanzas, generar_notificaciones_usuario
 from .telegram_config import get_telegram_connect_url, sync_telegram_links
 from organizacion.models import Tarea as OrgTarea
 
@@ -280,3 +280,45 @@ class TaskTelegramRemindersTests(TestCase):
         self.assertTrue(any("Entregar pedido" in msg and "Inicio:" in msg and "Avance: 50%" in msg and "Detalle: Empacar" in msg and f"/organizacion/tareas/{org_upcoming.pk}/" in msg for msg in messages_sent))
         org_upcoming.refresh_from_db()
         self.assertIsNotNone(org_upcoming.recordatorio_previo_enviado_en)
+
+    @patch("core.telegram_config.send_telegram_message", return_value=True)
+    def test_monthly_closing_summary_sends_once_per_closed_month(self, mocked_send):
+        from .models import Categoria, CuentaFinanciera, MetodoPago, MovimientoFinanciero
+
+        cat = Categoria.objects.create(usuario=self.user, nombre="Comida", tipo=Categoria.Tipo.FINANZAS)
+        cuenta = CuentaFinanciera.objects.create(usuario=self.user, nombre="Banco", saldo_inicial="500.00")
+        metodo = MetodoPago.objects.create(usuario=self.user, nombre="Débito", tipo=MetodoPago.Tipo.DEBITO)
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.INGRESO,
+            cuenta=cuenta,
+            metodo_pago=metodo,
+            concepto="Sueldo",
+            monto="1200.00",
+            fecha=date(2026, 11, 5),
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=cat,
+            cuenta=cuenta,
+            metodo_pago=metodo,
+            concepto="Supermercado",
+            monto="300.00",
+            fecha=date(2026, 11, 10),
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+
+        tz = timezone.get_current_timezone()
+        dec_1 = timezone.make_aware(datetime(2026, 12, 1, 8, 0), tz)
+        res1 = enviar_resumen_mensual_finanzas(ahora=dec_1, usuario=self.user)
+        self.assertEqual(res1["resumenes_enviados"], 1)
+        sent = mocked_send.call_args.args[0]
+        self.assertIn("2026-11", sent)
+        self.assertIn("$1200.00", sent)
+        self.assertIn("Comida ($300.00)", sent)
+
+        # Segunda corrida en el mismo mes no duplica
+        res2 = enviar_resumen_mensual_finanzas(ahora=dec_1, usuario=self.user)
+        self.assertEqual(res2["resumenes_enviados"], 0)

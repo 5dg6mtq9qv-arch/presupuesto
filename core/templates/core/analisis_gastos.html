@@ -91,6 +91,59 @@
 </section>
 
 <p class="muted spending-method-note">El cierre estimado calcula cómo terminarías este mes si mantienes el ritmo de los meses anteriores. Es orientativo y puede variar, sobre todo al inicio del mes.</p>
+
+{% if not is_income and habits %}
+<section class="panel mt-3" aria-label="Hábitos y fugas de dinero">
+  <div class="panel-heading">
+    <div>
+      <h2>Hábitos y fugas de dinero (mes actual)</h2>
+      <p class="muted mb-0">Detectamos gastos pequeños repetidos, tu ritmo entre semana vs. fin de semana y cobros que parecen suscripciones.</p>
+    </div>
+  </div>
+  <div class="spending-stats mb-3">
+    <article class="spending-stat">
+      <span class="material-symbols-outlined">coffee</span>
+      <div>
+        <small>Gastos hormiga (&le; $15)</small>
+        <strong>{{ habits.gastos_hormiga.total|default:"0.00" }}</strong>
+        <span>{{ habits.gastos_hormiga.cantidad|default:0 }} compras pequeñas este mes</span>
+      </div>
+    </article>
+    <article class="spending-stat">
+      <span class="material-symbols-outlined">weekend</span>
+      <div>
+        <small>Gasto en fin de semana</small>
+        <strong>{{ habits.porcentaje_fin_de_semana }}%</strong>
+        <span>{{ habits.fin_de_semana }} fin de semana · {{ habits.entre_semana }} entre semana</span>
+      </div>
+    </article>
+    <article class="spending-stat">
+      <span class="material-symbols-outlined">autorenew</span>
+      <div>
+        <small>Posibles suscripciones</small>
+        <strong>{{ habits.posibles_suscripciones|length }}</strong>
+        <span>Cobros repetidos sin registrar en Recurrentes</span>
+      </div>
+    </article>
+  </div>
+  {% if habits.posibles_suscripciones %}
+    <div class="table-wrap">
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Concepto repetido</th><th class="text-end">Meses detectados</th><th class="text-end">Monto promedio</th></tr></thead>
+        <tbody>
+          {% for sub in habits.posibles_suscripciones %}
+            <tr>
+              <td><strong>{{ sub.concepto }}</strong></td>
+              <td class="text-end">{{ sub.meses_detectados }}</td>
+              <td class="text-end">{{ sub.monto_promedio }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}

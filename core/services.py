@@ -1503,3 +1503,155 @@ def enviar_recordatorios_tareas_telegram(
         "correos_enviados": correos_enviados,
         "errores": errores,
     }
+
+
+def enviar_resumen_mensual_finanzas(*, ahora=None, usuario=None, dry_run=False):
+    """Envía el resumen de cierre del mes anterior por Telegram o correo una sola vez por mes."""
+    from django.db.models.functions import Coalesce
+    from django.db.models import Value
+
+    from .telegram_config import (
+        TelegramError,
+        get_telegram_runtime_config,
+        resolve_user_telegram_config,
+        send_telegram_message,
+    )
+
+    ahora = timezone.localtime(ahora) if ahora else timezone.localtime()
+    hoy = ahora.date()
+    prev_end = hoy.replace(day=1) - timedelta(days=1)
+    prev_start = prev_end.replace(day=1)
+    month_key = prev_start.strftime("%Y-%m")
+
+    two_months_end = prev_start - timedelta(days=1)
+    two_months_start = two_months_end.replace(day=1)
+
+    config = get_telegram_runtime_config()
+    usuarios = (
+        [usuario]
+        if usuario is not None
+        else list(get_user_model().objects.filter(is_active=True).select_related("perfil"))
+    )
+
+    enviados = 0
+    correos = 0
+    errores = 0
+    analisis_url = _task_absolute_url("/analisis/")
+
+    for user in usuarios:
+        perfil, _ = PerfilUsuario.objects.get_or_create(usuario=user)
+        if not perfil.recibir_recordatorios_telegram or perfil.ultimo_resumen_mensual_enviado == month_key:
+            continue
+        user_config = resolve_user_telegram_config(user, config=config)
+        has_email = bool((user.email or "").strip())
+        if not user_config and not has_email:
+            continue
+
+        movs = MovimientoFinanciero.objects.filter(
+            usuario=user,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ajuste_saldo__isnull=True,
+            fecha__range=(prev_start, prev_end),
+        )
+        if not movs.exists():
+            continue
+
+        incomes = movs.filter(tipo=MovimientoFinanciero.Tipo.INGRESO).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        expenses = (
+            movs.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
+            .exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
+            .aggregate(total=Sum("monto"))["total"]
+            or Decimal("0")
+        )
+        debt_paid = PagoDeuda.objects.filter(
+            deuda__usuario=user,
+            estado=PagoDeuda.Estado.CONFIRMADO,
+            fecha__range=(prev_start, prev_end),
+        ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        net = incomes - expenses - debt_paid
+
+        prev2_movs = MovimientoFinanciero.objects.filter(
+            usuario=user,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ajuste_saldo__isnull=True,
+            fecha__range=(two_months_start, two_months_end),
+        )
+        prev2_in = prev2_movs.filter(tipo=MovimientoFinanciero.Tipo.INGRESO).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        prev2_out = (
+            prev2_movs.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
+            .exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
+            .aggregate(total=Sum("monto"))["total"]
+            or Decimal("0")
+        )
+        prev2_debt = PagoDeuda.objects.filter(
+            deuda__usuario=user,
+            estado=PagoDeuda.Estado.CONFIRMADO,
+            fecha__range=(two_months_start, two_months_end),
+        ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        prev2_net = prev2_in - prev2_out - prev2_debt
+        diff_net = net - prev2_net
+
+        top_cat = (
+            movs.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
+            .annotate(cat_name=Coalesce("categoria__parent__nombre", "categoria__nombre", Value("Sin categoría")))
+            .values("cat_name")
+            .annotate(total=Sum("monto"))
+            .order_by("-total")
+            .first()
+        )
+        top_cat_txt = f"{top_cat['cat_name']} (${top_cat['total']:.2f})" if top_cat else "Sin gastos registrados"
+        diff_txt = f"+${diff_net:.2f}" if diff_net >= 0 else f"-${abs(diff_net):.2f}"
+
+        plain_msg = "\n".join([
+            f"Cierre de mes ({month_key})",
+            f"• Lo que entró: ${incomes:.2f}",
+            f"• Lo que gastaste: ${expenses:.2f}",
+            f"• Pagado a deudas: ${debt_paid:.2f}",
+            f"• Lo que te quedó: ${net:.2f} (vs. mes previo: {diff_txt})",
+            f"• Categoría #1: {top_cat_txt}",
+            f"Ver análisis completo: {analisis_url}",
+        ])
+        tg_html = "\n".join([
+            f"📊 <b>Cierre de mes ({escape(month_key)})</b>",
+            f"• <b>Entró:</b> ${incomes:.2f} | <b>Gastaste:</b> ${expenses:.2f}",
+            f"• <b>Deudas pagadas:</b> ${debt_paid:.2f}",
+            f"• <b>Te quedó:</b> ${net:.2f} (vs. mes previo: {escape(diff_txt)})",
+            f"• <b>Mayor gasto:</b> {escape(top_cat_txt)}",
+            f"<a href=\"{escape(analisis_url, quote=True)}\">Ver análisis completo</a>",
+        ])
+        email_html = (
+            "<div style='font-family:Inter,Arial,sans-serif;color:#1e293b;max-width:600px;'>"
+            f"<h2>Cierre de mes ({escape(month_key)})</h2>"
+            "<table style='width:100%;border-collapse:collapse;font-size:14px;'>"
+            f"<tr><td style='padding:8px;border:1px solid #e2e8f0;'>Lo que entró</td><td style='padding:8px;border:1px solid #e2e8f0;text-align:right;'><strong>${incomes:.2f}</strong></td></tr>"
+            f"<tr><td style='padding:8px;border:1px solid #e2e8f0;'>Lo que gastaste</td><td style='padding:8px;border:1px solid #e2e8f0;text-align:right;'><strong>${expenses:.2f}</strong></td></tr>"
+            f"<tr><td style='padding:8px;border:1px solid #e2e8f0;'>Pagado a deudas</td><td style='padding:8px;border:1px solid #e2e8f0;text-align:right;'><strong>${debt_paid:.2f}</strong></td></tr>"
+            f"<tr style='background:#f8fafc;'><td style='padding:8px;border:1px solid #e2e8f0;'><strong>Lo que te quedó</strong></td><td style='padding:8px;border:1px solid #e2e8f0;text-align:right;'><strong>${net:.2f}</strong> ({escape(diff_txt)} vs. mes previo)</td></tr>"
+            f"<tr><td style='padding:8px;border:1px solid #e2e8f0;'>Categoría #1</td><td style='padding:8px;border:1px solid #e2e8f0;text-align:right;'>{escape(top_cat_txt)}</td></tr>"
+            "</table>"
+            f"<p style='margin-top:14px;'><a href='{escape(analisis_url, quote=True)}'>Ver análisis completo</a></p>"
+            "</div>"
+        )
+        if dry_run:
+            enviados += 1
+        else:
+            try:
+                channel, ok = _send_task_alert(
+                    user,
+                    f"Cierre financiero de {month_key}",
+                    plain_msg,
+                    user_config=user_config,
+                    send_telegram_fn=send_telegram_message,
+                    telegram_html=tg_html,
+                    email_html=email_html,
+                )
+                if ok:
+                    perfil.ultimo_resumen_mensual_enviado = month_key
+                    perfil.save(update_fields=["ultimo_resumen_mensual_enviado", "actualizado"])
+                    enviados += 1
+                    if channel == "email":
+                        correos += 1
+            except (TelegramError, Exception):
+                errores += 1
+
+    return {"resumenes_enviados": enviados, "correos_enviados": correos, "errores": errores}

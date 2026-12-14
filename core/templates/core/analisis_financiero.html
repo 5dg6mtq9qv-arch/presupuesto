@@ -332,6 +332,18 @@
 <section class="panel chart-panel">
   <div class="panel-heading">
     <div>
+      <h2>Evolución de los últimos 6 meses</h2>
+      <p class="muted mb-0" data-trend6m-summary>Compara mes a mes cuánto entró, cuánto gastaste y cuánto te quedó.</p>
+    </div>
+  </div>
+  <div class="chart-box">
+    <canvas id="trend6mChart"></canvas>
+  </div>
+</section>
+
+<section class="panel chart-panel">
+  <div class="panel-heading">
+    <div>
       <h2>¿Mejoraste frente al periodo anterior?</h2>
       <p class="muted mb-0" data-comparison-summary>Compara entradas, gastos, pagos de deuda y lo que te quedó usando un rango anterior equivalente.</p>
     </div>
@@ -358,6 +370,24 @@
     <div class="chart-box">
       <canvas id="projectionChart"></canvas>
     </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Categorías que subieron vs. tu promedio</h2>
+        <p class="muted mb-0">Categorías que llevan más de 15% por encima de tu promedio de los últimos 3 meses.</p>
+      </div>
+    </div>
+    {% if categorias_en_alza %}
+      <div class="status-list">
+        {% for item in categorias_en_alza %}
+          <span><strong>{{ item.categoria }} (+{{ item.variacion_pct }}%)</strong> · {{ item.actual }} frente a {{ item.promedio_3m }} promedio</span>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted mb-0">Ninguna categoría supera por más de 15% tu promedio de los últimos 3 meses.</p>
+    {% endif %}
   </section>
 
   <section class="panel chart-panel">
@@ -540,6 +570,19 @@
       `Total del periodo: ${moneyFormatter.format(trendIn)} de entradas y ${moneyFormatter.format(trendOut)} en gastos.`
     );
 
+    new Chart(document.getElementById("trend6mChart"), {
+      type: "bar",
+      data: {
+        labels: data.tendencia_6m.labels,
+        datasets: [
+          { label: "Lo que entró", data: data.tendencia_6m.ingresos, backgroundColor: "#22c55e", borderRadius: 7 },
+          { label: "Lo que gastaste", data: data.tendencia_6m.gastos, backgroundColor: "#fb8500", borderRadius: 7 },
+          { label: "Lo que te quedó", data: data.tendencia_6m.ahorro, type: "line", borderColor: "#0eaa9b", backgroundColor: "#0eaa9b", tension: .25, borderWidth: 3 },
+        ],
+      },
+      options: moneyOptions,
+    });
+
     new Chart(document.getElementById("comparisonChart"), {
       type: "bar",
       data: {
@@ -589,6 +632,7 @@
           { label: "Cuotas pendientes", data: data.proyeccion.deudas, type: "bar", borderColor: "#64748b", backgroundColor: "#64748b", borderRadius: 7, hidden: true },
           { label: "Lo que te quedaría cada mes", data: data.proyeccion.margen, type: "line", borderColor: "#5e35b1", backgroundColor: "#5e35b1", tension: .2, borderWidth: 2, hidden: true },
           { label: "Saldo estimado en cuentas", data: data.proyeccion.saldo, type: "line", borderColor: "#159a8c", backgroundColor: "rgba(21, 154, 140, .14)", fill: true, tension: .25, borderWidth: 3 },
+          { label: "Saldo realista (incl. gasto variable habitual)", data: data.proyeccion.saldo_realista, type: "line", borderColor: "#dc2626", borderDash: [6, 4], tension: .25, borderWidth: 2 },
         ],
       },
       options: moneyOptions,

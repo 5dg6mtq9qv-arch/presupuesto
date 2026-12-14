@@ -51,6 +51,7 @@ class PerfilUsuario(models.Model):
         db_index=True,
     )
     ultimo_resumen_tareas_telegram = models.DateField(null=True, blank=True, editable=False)
+    ultimo_resumen_mensual_enviado = models.CharField(max_length=7, blank=True, editable=False)
     creado = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
 

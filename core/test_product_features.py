@@ -514,3 +514,56 @@ class ProductFeaturesTests(TestCase):
         self.assertEqual(debt.numero_cuotas, 3)
         self.assertEqual(debt.pagos.count(), 3)
         self.assertEqual(debt.pagos.get(cuota_numero=1).fecha, payment_date)
+
+    def test_analytics_expose_habits_6m_trend_and_realistic_projection(self):
+        category = self.user.categoria_set.filter(tipo=Categoria.Tipo.FINANZAS, parent__isnull=False).first()
+        account = self.user.cuentafinanciera_set.filter(activa=True).first()
+        method = self.user.metodopago_set.filter(activo=True).exclude(tipo=MetodoPago.Tipo.CREDITO).first()
+        today = timezone.localdate()
+        prev_month_day = (today.replace(day=1) - timedelta(days=5))
+
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=category,
+            cuenta=account,
+            metodo_pago=method,
+            concepto="Café",
+            monto="4.50",
+            fecha=today,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=category,
+            cuenta=account,
+            metodo_pago=method,
+            concepto="Spotify",
+            monto="9.99",
+            fecha=today,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=category,
+            cuenta=account,
+            metodo_pago=method,
+            concepto="Spotify",
+            monto="9.99",
+            fecha=prev_month_day,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+
+        gastos_resp = self.client.get(reverse("analisis_gastos"))
+        self.assertEqual(gastos_resp.status_code, 200)
+        self.assertContains(gastos_resp, "Hábitos y fugas de dinero")
+        self.assertContains(gastos_resp, "Spotify")
+
+        fin_resp = self.client.get(reverse("analisis_financiero"))
+        self.assertEqual(fin_resp.status_code, 200)
+        self.assertContains(fin_resp, "Evolución de los últimos 6 meses")
+        self.assertContains(fin_resp, "Categorías que subieron vs. tu promedio")
+        self.assertEqual(len(fin_resp.context["chart_data"]["tendencia_6m"]["labels"]), 6)
+        self.assertIn("saldo_realista", fin_resp.context["chart_data"]["proyeccion"])

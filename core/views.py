@@ -24,8 +24,8 @@ from django.core.cache import cache
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.db import transaction
-from django.db.models import Count, F, Max, Min, OuterRef, Prefetch, Q, Subquery, Sum
-from django.db.models.functions import TruncMonth
+from django.db.models import Count, F, Max, Min, OuterRef, Prefetch, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce, TruncMonth
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -3598,10 +3598,37 @@ def dashboard(request):
 
 @login_required
 def analisis_gastos(request):
+    from .ai_assistant import analyze_spending
+
+    hoy = timezone.localdate()
+    spending_report = analyze_spending(request.user, {"meses_historial": 3}, today=hoy)
+    month_start = hoy.replace(day=1)
+    month_expenses = MovimientoFinanciero.objects.filter(
+        usuario=request.user,
+        tipo=MovimientoFinanciero.Tipo.GASTO,
+        estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        ajuste_saldo__isnull=True,
+        fecha__range=(month_start, hoy),
+    ).values_list("fecha", "monto")
+    weekday_total = Decimal("0")
+    weekend_total = Decimal("0")
+    for mov_date, mov_amount in month_expenses:
+        if mov_date.weekday() >= 5:
+            weekend_total += mov_amount
+        else:
+            weekday_total += mov_amount
+    days_total = weekday_total + weekend_total
+    habits = {
+        "gastos_hormiga": spending_report.get("gastos_hormiga_mes_actual") or {},
+        "posibles_suscripciones": spending_report.get("posibles_suscripciones_no_registradas") or [],
+        "entre_semana": weekday_total,
+        "fin_de_semana": weekend_total,
+        "porcentaje_fin_de_semana": round((weekend_total / days_total) * Decimal("100"), 1) if days_total else Decimal("0"),
+    }
     return render(
         request,
         "core/analisis_gastos.html",
-        {"spending_data": build_spending_analysis(request.user)},
+        {"spending_data": build_spending_analysis(request.user), "habits": habits},
     )
 
 
@@ -4280,7 +4307,96 @@ def analisis_financiero(request):
         deuda_prioritaria=deuda_prioritaria,
     )
 
+    # 6-month historical trend ending on selected month
+    trend6_end = fecha_fin.replace(day=1)
+    trend6_labels = []
+    trend6_ingresos = []
+    trend6_gastos = []
+    trend6_ahorro = []
+    for offset in range(-5, 1):
+        m_start = add_months(trend6_end, offset)
+        m_last_day = calendar.monthrange(m_start.year, m_start.month)[1]
+        m_end = m_start.replace(day=m_last_day)
+        m_movs = MovimientoFinanciero.objects.filter(
+            usuario=request.user,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ajuste_saldo__isnull=True,
+            fecha__range=(m_start, m_end),
+        )
+        m_in = m_movs.filter(tipo=MovimientoFinanciero.Tipo.INGRESO).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        m_out_qs = m_movs.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
+        if vista == "caja":
+            m_out_qs = m_out_qs.exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
+        m_out = m_out_qs.aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        m_debt = PagoDeuda.objects.filter(
+            deuda__usuario=request.user,
+            estado=PagoDeuda.Estado.CONFIRMADO,
+            fecha__range=(m_start, m_end),
+        ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        m_net = m_in - m_out - (m_debt if vista == "caja" else Decimal("0"))
+        trend6_labels.append(m_start.strftime("%b %Y"))
+        trend6_ingresos.append(float(m_in))
+        trend6_gastos.append(float(m_out))
+        trend6_ahorro.append(float(m_net))
+
+    # Realistic 3-month variable-expense baseline + categories rising vs 3m avg
+    var_start = add_months(hoy.replace(day=1), -3)
+    var_end = hoy.replace(day=1) - timedelta(days=1)
+    var_3m_total = (
+        MovimientoFinanciero.objects.filter(
+            usuario=request.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ajuste_saldo__isnull=True,
+            recurrente__isnull=True,
+            fecha__range=(var_start, var_end),
+        )
+        .exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
+        .aggregate(total=Sum("monto"))["total"]
+        or Decimal("0")
+    )
+    promedio_variable_3m = (var_3m_total / Decimal("3")).quantize(Decimal("0.01"))
+    proyeccion_saldo_realista = [
+        round(float(item["saldo"]) - float(promedio_variable_3m) * (idx + 1), 2)
+        for idx, item in enumerate(proyeccion)
+    ]
+
+    prior_cat_qs = (
+        MovimientoFinanciero.objects.filter(
+            usuario=request.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ajuste_saldo__isnull=True,
+            fecha__range=(var_start, var_end),
+        )
+        .annotate(cat_name=Coalesce("categoria__parent__nombre", "categoria__nombre", Value("Sin categoría")))
+        .values("cat_name")
+        .annotate(total=Sum("monto"))
+    )
+    prior_cat_avg = {row["cat_name"]: (row["total"] / Decimal("3")) for row in prior_cat_qs}
+    categorias_en_alza = []
+    for item in gastos_categoria:
+        avg_val = prior_cat_avg.get(item["categoria"], Decimal("0"))
+        curr_val = Decimal(str(item["total"]))
+        if avg_val > 0 and curr_val > avg_val * Decimal("1.15"):
+            pct = ((curr_val - avg_val) / avg_val * Decimal("100")).quantize(Decimal("0.1"))
+            categorias_en_alza.append(
+                {
+                    "categoria": item["categoria"],
+                    "actual": curr_val.quantize(Decimal("0.01")),
+                    "promedio_3m": avg_val.quantize(Decimal("0.01")),
+                    "variacion_pct": pct,
+                }
+            )
+    categorias_en_alza = categorias_en_alza[:4]
+
     chart_data = {
+        "tendencia_6m": {
+            "labels": trend6_labels,
+            "ingresos": trend6_ingresos,
+            "gastos": trend6_gastos,
+            "ahorro": trend6_ahorro,
+        },
         "flujo": {
             "labels": [item["mes"] for item in flujo_mensual],
             "ingresos": [item["ingresos"] for item in flujo_mensual],
@@ -4314,6 +4430,7 @@ def analisis_financiero(request):
             "deudas": [item["deudas"] for item in proyeccion],
             "margen": [item["margen"] for item in proyeccion],
             "saldo": [item["saldo"] for item in proyeccion],
+            "saldo_realista": proyeccion_saldo_realista,
         },
     }
 
@@ -4323,6 +4440,8 @@ def analisis_financiero(request):
         {
             "fecha_inicio": fecha_inicio,
             "fecha_fin": fecha_fin,
+            "promedio_variable_3m": promedio_variable_3m,
+            "categorias_en_alza": categorias_en_alza,
             "periodo": periodo,
             "mes_seleccionado": mes_seleccionado,
             "anio_seleccionado": anio_seleccionado,
