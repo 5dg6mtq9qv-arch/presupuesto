@@ -26,7 +26,7 @@
 
 <section class="spending-stats" aria-label="Resumen de {% if is_income %}ingresos{% else %}gastos{% endif %}">
   <article class="spending-stat"><span class="material-symbols-outlined">account_balance_wallet</span><div><small data-stat-current-label>{% if is_income %}Ingresado este mes{% else %}Gastado este mes{% endif %}</small><strong data-stat-current>0,00</strong><span>Acumulado confirmado</span></div></article>
-  <article class="spending-stat"><span class="material-symbols-outlined">layers</span><div><small data-stat-average-label>Promedio anterior</small><strong data-stat-average>0,00</strong><span>Mismo corte de los meses elegidos</span></div></article>
+  <article class="spending-stat"><span class="material-symbols-outlined">layers</span><div><small data-stat-average-label>Promedio anterior</small><strong data-stat-average>0,00</strong><span>Comparado en los mismos días</span></div></article>
   <article class="spending-stat" data-stat-variation-card><span class="material-symbols-outlined">trending_flat</span><div><small>Variación vs. promedio</small><strong data-stat-variation>Sin datos</strong><span data-stat-variation-detail>Selecciona meses anteriores</span></div></article>
   <article class="spending-stat"><span class="material-symbols-outlined">insights</span><div><small>Estimación al cierre</small><strong data-stat-projection>0,00</strong><span data-stat-projection-detail>Proyección orientativa</span></div></article>
 </section>
@@ -62,7 +62,7 @@
     <label for="spending-compare">Comparación</label>
     <select id="spending-compare" class="form-select" data-native-select>
       <option value="full_month" selected>Mes completo registrado</option>
-      <option value="same_day">Mismo corte del mes</option>
+      <option value="same_day">Hasta el mismo día del mes</option>
     </select>
     <small class="spending-comparison-help" data-comparison-help></small>
   </div>
@@ -83,14 +83,14 @@
 </section>
 
 <section data-spending-panel="monthly" role="tabpanel" hidden>
-  <article class="panel spending-secondary-panel"><h2>Resumen mensual</h2><p class="muted" data-monthly-description>Compara los importes de los meses seleccionados.</p><div class="chart-box"><canvas id="spending-monthly-chart" aria-label="Resumen de {% if is_income %}ingreso{% else %}gasto{% endif %} por mes" role="img"></canvas></div></article>
+  <article class="panel spending-secondary-panel"><h2>Resumen mensual</h2><p class="muted" data-monthly-description>Compara cuánto sumaste en cada mes seleccionado.</p><div class="chart-box"><canvas id="spending-monthly-chart" aria-label="Resumen de {% if is_income %}ingreso{% else %}gasto{% endif %} por mes" role="img"></canvas></div></article>
 </section>
 
 <section data-spending-panel="category" role="tabpanel" hidden>
   <article class="panel spending-secondary-panel"><h2>{% if is_income %}Ingresos{% else %}Gastos{% endif %} por categoría</h2><p class="muted" data-category-description>Categorías del mes actual frente al promedio de los meses anteriores seleccionados.</p><div class="chart-box"><canvas id="spending-category-chart" aria-label="{% if is_income %}Ingreso{% else %}Gasto{% endif %} actual y promedio anterior por categoría" role="img"></canvas></div></article>
 </section>
 
-<p class="muted spending-method-note">La estimación de cierre usa el ritmo de {% if is_income %}ingreso{% else %}gasto{% endif %} de los meses anteriores seleccionados. Es orientativa y puede variar, especialmente al inicio del mes.</p>
+<p class="muted spending-method-note">El cierre estimado calcula cómo terminarías este mes si mantienes el ritmo de los meses anteriores. Es orientativo y puede variar, sobre todo al inicio del mes.</p>
 {% endblock %}
 
 {% block scripts %}

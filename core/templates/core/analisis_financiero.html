@@ -315,7 +315,7 @@
   <div class="panel-heading">
     <div>
       <h2>Entradas y salidas en el tiempo</h2>
-      <p class="muted mb-0" data-trend-summary>Importes confirmados bajo la lectura de {% if vista == "caja" %}dinero real{% else %}compras{% endif %}.</p>
+      <p class="muted mb-0" data-trend-summary>Montos confirmados usando la vista de {% if vista == "caja" %}dinero real{% else %}compras{% endif %}.</p>
     </div>
     <div class="chart-toolbar">
       <div class="chart-control-group" aria-label="Detalle de tendencia">
@@ -588,7 +588,7 @@
           { label: "Gastos programados", data: data.proyeccion.gastos, type: "bar", borderColor: "#fb8500", backgroundColor: "#fb8500", borderRadius: 7, hidden: true },
           { label: "Cuotas pendientes", data: data.proyeccion.deudas, type: "bar", borderColor: "#64748b", backgroundColor: "#64748b", borderRadius: 7, hidden: true },
           { label: "Lo que te quedaría cada mes", data: data.proyeccion.margen, type: "line", borderColor: "#5e35b1", backgroundColor: "#5e35b1", tension: .2, borderWidth: 2, hidden: true },
-          { label: "Capital proyectado en cuentas", data: data.proyeccion.saldo, type: "line", borderColor: "#159a8c", backgroundColor: "rgba(21, 154, 140, .14)", fill: true, tension: .25, borderWidth: 3 },
+          { label: "Saldo estimado en cuentas", data: data.proyeccion.saldo, type: "line", borderColor: "#159a8c", backgroundColor: "rgba(21, 154, 140, .14)", fill: true, tension: .25, borderWidth: 3 },
         ],
       },
       options: moneyOptions,
@@ -603,8 +603,8 @@
     setSummary(
       "[data-projection-summary]",
       lastSaldo >= 0
-        ? `Con tus compromisos ya registrados, en 3 meses tendrías un capital estimado de ${moneyFormatter.format(lastSaldo)}.`
-        : `Atención: con tus compromisos ya registrados, en 3 meses tu saldo proyectado caería a ${moneyFormatter.format(lastSaldo)}.`
+        ? `Con tus compromisos ya registrados, en 3 meses tendrías un saldo estimado de ${moneyFormatter.format(lastSaldo)}.`
+        : `Atención: con tus compromisos ya registrados, en 3 meses tu saldo estimado caería a ${moneyFormatter.format(lastSaldo)}.`
     );
   })();
 </script>

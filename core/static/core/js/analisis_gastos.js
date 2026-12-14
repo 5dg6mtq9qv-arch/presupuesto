@@ -132,7 +132,7 @@
       }));
       chart.update();
     }
-    setText("[data-daily-description]", `${isIncome ? "Ingreso" : "Gasto"} ${mode === "cumulative" ? "acumulado" : "diario"} de los meses elegidos${categoryName ? ` · ${categoryName}` : ""}.`);
+    setText("[data-daily-description]", `${mode === "cumulative" ? `Suma acumulada día a día de tus ${isIncome ? "ingresos" : "gastos"}` : `${isIncome ? "Ingresos" : "Gastos"} de cada día por separado`}${categoryName ? ` · ${categoryName}` : ""}.`);
     setText("[data-current-cutoff]", `Actual hasta el día ${data.currentDay}`);
     const legend = one("[data-spending-legend]");
     legend.replaceChildren();
@@ -207,8 +207,8 @@
     }];
     chart.update();
     setText("[data-monthly-description]", comparison === "same_day"
-      ? `Importes hasta el día ${data.currentDay} (o último día del mes). El mes actual llega hasta hoy.`
-      : "Importes completos de los meses anteriores. El mes actual llega hasta hoy.");
+      ? `Montos hasta el día ${data.currentDay} (o último día del mes). El mes actual llega hasta hoy.`
+      : "Montos completos de los meses anteriores. El mes actual llega hasta hoy.");
   };
 
   const renderCategory = () => {
