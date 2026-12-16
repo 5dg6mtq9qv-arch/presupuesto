@@ -572,3 +572,49 @@ class ProductFeaturesTests(TestCase):
         self.assertIn("etiquetas_gasto", fin_resp.context["chart_data"])
         self.assertContains(fin_resp, "debtEvolutionChart")
         self.assertContains(fin_resp, "paymentTagChart")
+
+    def test_recurrente_registrar_ahora_prevents_duplicate_in_same_month(self):
+        from .models import MovimientoRecurrente
+        from .services import generar_movimientos_recurrentes
+
+        category = self.user.categoria_set.filter(tipo=Categoria.Tipo.FINANZAS, parent__isnull=False).first()
+        account = self.user.cuentafinanciera_set.filter(activa=True).first()
+        method = self.user.metodopago_set.filter(activo=True).exclude(tipo=MetodoPago.Tipo.CREDITO).first()
+        today = timezone.localdate()
+        future_day = min(28, today.day + 2) if today.day < 28 else 28
+        rec = MovimientoRecurrente.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.INGRESO,
+            categoria=category,
+            cuenta=account,
+            metodo_pago=method,
+            concepto="Quincena adelantada",
+            monto="300.00",
+            dia_mes=future_day,
+            aplicar_automaticamente=False,
+            activo=True,
+        )
+
+        list_resp = self.client.get(reverse("recurrente_list"))
+        self.assertContains(list_resp, reverse("recurrente_registrar_ahora", args=[rec.pk]))
+
+        post_resp = self.client.post(reverse("recurrente_registrar_ahora", args=[rec.pk]))
+        self.assertRedirects(post_resp, reverse("recurrente_list"))
+        self.assertEqual(
+            MovimientoFinanciero.objects.filter(
+                usuario=self.user,
+                recurrente=rec,
+                fecha=today,
+                estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ).count(),
+            1,
+        )
+
+        # Al llegar el día programado en el mismo mes, no debe duplicarse
+        created, skipped = generar_movimientos_recurrentes(
+            hasta_fecha=today.replace(day=future_day),
+            usuario=self.user,
+        )
+        self.assertEqual(created, [])
+        self.assertGreaterEqual(skipped, 0)
+        self.assertEqual(MovimientoFinanciero.objects.filter(usuario=self.user, recurrente=rec).count(), 1)

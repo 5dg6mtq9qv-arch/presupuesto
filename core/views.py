@@ -123,6 +123,7 @@ from .models import (
 from .services import (
     crear_historial_inicial_deuda,
     cuotas_deudas_programadas,
+    datos_credito_recurrente,
     ensure_user_finance_setup,
     generar_movimientos_recurrentes,
     generar_recomendaciones_financieras,
@@ -2129,6 +2130,13 @@ def recurrente_list(request):
             estado=MovimientoFinanciero.Estado.PENDIENTE,
         ).count(),
     }
+    hoy = timezone.localdate()
+    registrado_mes = MovimientoFinanciero.objects.filter(
+        usuario=request.user,
+        recurrente_id=OuterRef("pk"),
+        fecha__year=hoy.year,
+        fecha__month=hoy.month,
+    ).exclude(estado=MovimientoFinanciero.Estado.ELIMINADO)
     recurrentes = recurrentes_base.select_related(
         "categoria__parent", "cuenta", "metodo_pago", "acreedor_credito"
     ).annotate(
@@ -2138,6 +2146,7 @@ def recurrente_list(request):
             "movimientofinanciero",
             filter=Q(movimientofinanciero__estado=MovimientoFinanciero.Estado.PENDIENTE),
         ),
+        registrado_mes_actual=Subquery(registrado_mes.values("pk")[:1]),
     )
     q = request.GET.get("q", "").strip()
     if q:
@@ -2155,6 +2164,62 @@ def recurrente_list(request):
             "resumen_recurrentes": resumen_recurrentes,
         },
     )
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def recurrente_registrar_ahora(request, pk):
+    recurrente = get_object_or_404(MovimientoRecurrente, pk=pk, usuario=request.user)
+    hoy = timezone.localdate()
+    ya_existe = (
+        MovimientoFinanciero.objects.filter(
+            usuario=request.user,
+            recurrente=recurrente,
+            fecha__year=hoy.year,
+            fecha__month=hoy.month,
+        )
+        .exclude(estado=MovimientoFinanciero.Estado.ELIMINADO)
+        .exists()
+    )
+    if ya_existe:
+        messages.info(request, f"{recurrente.concepto} ya fue registrado en este mes.")
+        return redirect("recurrente_list")
+
+    es_credito, fecha_pago = datos_credito_recurrente(recurrente, hoy)
+    if not es_credito and not recurrente.cuenta_id:
+        messages.error(request, "Asigna una cuenta al movimiento recurrente antes de registrarlo.")
+        return redirect("recurrente_list")
+
+    movimiento = MovimientoFinanciero.objects.create(
+        usuario=request.user,
+        tipo=recurrente.tipo,
+        categoria=recurrente.categoria,
+        cuenta=None if es_credito else recurrente.cuenta,
+        metodo_pago=recurrente.metodo_pago,
+        acreedor_credito=recurrente.acreedor_credito if es_credito else None,
+        fecha_pago=fecha_pago,
+        numero_cuotas_credito=1,
+        recurrente=recurrente,
+        concepto=recurrente.concepto,
+        monto=recurrente.monto,
+        fecha=hoy,
+        nota=recurrente.nota,
+        estado=MovimientoFinanciero.Estado.CONFIRMADO,
+    )
+    if es_credito:
+        sincronizar_deuda_compra_credito(movimiento)
+    registrar_auditoria(
+        request,
+        RegistroAuditoria.Accion.CREAR,
+        movimiento,
+        cambios={"origen": "recurrente_registrar_ahora", "recurrente_id": recurrente.pk},
+    )
+    messages.success(
+        request,
+        f"{recurrente.concepto} registrado con fecha de hoy ({hoy:%d/%m/%Y}). No se duplicará este mes.",
+    )
+    return redirect("recurrente_list")
 
 
 def _atajos_con_modo(items):
