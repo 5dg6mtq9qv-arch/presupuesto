@@ -88,7 +88,7 @@
                 {% if recurrente.pendiente_id %}
                   <a class="btn btn-sm btn-primary btn-icon" href="{% url 'movimiento_confirmar' recurrente.pendiente_id %}" title="{% if recurrente.tipo == 'gasto' %}Confirmar pago pendiente{% else %}Confirmar ingreso pendiente{% endif %}{% if recurrente.pendiente_fecha %} del {{ recurrente.pendiente_fecha|date:'d/m/Y' }}{% endif %}{% if recurrente.pendientes_count > 1 %} (+{{ recurrente.pendientes_count|add:'-1' }} más){% endif %}" aria-label="{% if recurrente.tipo == 'gasto' %}Confirmar pago pendiente{% else %}Confirmar ingreso pendiente{% endif %}{% if recurrente.pendiente_fecha %} del {{ recurrente.pendiente_fecha|date:'d/m/Y' }}{% endif %}"><span class="material-symbols-outlined">check</span></a>
                 {% elif recurrente.activo and not recurrente.registrado_mes_actual %}
-                  <form method="post" action="{% url 'recurrente_registrar_ahora' recurrente.pk %}" class="d-inline" onsubmit="return confirm('¿Registrar {{ recurrente.concepto|escapejs }} hoy para este mes?');">
+                  <form method="post" action="{% url 'recurrente_registrar_ahora' recurrente.pk %}" class="d-inline" data-register-now-form data-concepto="{{ recurrente.concepto }}">
                     {% csrf_token %}
                     <button class="btn btn-sm btn-outline-success btn-icon" type="submit" title="Registrar ahora (adelantar este mes sin duplicar)" aria-label="Registrar ahora"><span class="material-symbols-outlined">bolt</span></button>
                   </form>
@@ -195,6 +195,27 @@
     });
     const errorPanel = panels.find(panel => panel.querySelector(".has-error"));
     showStep(errorPanel ? Number(errorPanel.dataset.recurringPanel) : 1);
+
+    document.querySelectorAll("[data-register-now-form]").forEach(regForm => {
+      regForm.addEventListener("submit", async event => {
+        if (!window.Swal) return;
+        event.preventDefault();
+        const concepto = regForm.dataset.concepto || "este movimiento";
+        const result = await Swal.fire({
+          icon: "question",
+          title: "¿Registrar ahora?",
+          text: `Se registrará "${concepto}" con fecha de hoy y no se volverá a generar este mes.`,
+          showCancelButton: true,
+          confirmButtonText: "Sí, registrar",
+          cancelButtonText: "Cancelar",
+          confirmButtonColor: "#0eaa9b",
+          reverseButtons: true,
+        });
+        if (result.isConfirmed) {
+          regForm.submit();
+        }
+      });
+    });
   })();
 </script>
 <script src="{% static 'core/js/recurrente_credito.js' %}"></script>
