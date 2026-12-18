@@ -548,6 +548,9 @@ class RegistroAuditoria(models.Model):
     class Meta:
         db_table = '"auditoria"."registro_auditoria"'
         ordering = ["-creado"]
+        indexes = [
+            models.Index(fields=["usuario", "creado"], name="auditoria_usr_creado_idx"),
+        ]
 
     def __str__(self):
         return f"{self.get_accion_display()}: {self.objeto_repr}"
@@ -579,6 +582,9 @@ class Notificacion(models.Model):
     class Meta:
         db_table = '"usuarios"."notificacion"'
         ordering = ["leida", "-creado"]
+        indexes = [
+            models.Index(fields=["usuario", "leida"], name="notif_usr_leida_idx"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["usuario", "clave"],
@@ -701,6 +707,9 @@ class TransferenciaCuenta(models.Model):
     class Meta:
         db_table = '"finanzas"."transferencia_cuenta"'
         ordering = ["-fecha", "-creado"]
+        indexes = [
+            models.Index(fields=["usuario", "fecha"], name="transf_usr_fecha_idx"),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=~models.Q(cuenta_origen=models.F("cuenta_destino")),
@@ -810,6 +819,9 @@ class Tarea(models.Model):
     class Meta:
         db_table = '"tareas"."tarea"'
         ordering = ["fecha", "hora_inicio", "titulo"]
+        indexes = [
+            models.Index(fields=["usuario", "estado", "fecha"], name="tarea_usr_est_fec_idx"),
+        ]
 
     def __str__(self):
         return self.titulo
@@ -1240,6 +1252,7 @@ class PagoDeuda(models.Model):
         ordering = ["-fecha", "-creado"]
         indexes = [
             models.Index(fields=["estado", "fecha"], name="pago_est_fec_idx"),
+            models.Index(fields=["cuenta", "estado"], name="pago_cta_est_idx"),
         ]
         constraints = [
             models.UniqueConstraint(

@@ -1,13 +1,16 @@
 import calendar
+import os
 from decimal import Decimal
 from urllib.parse import urlsplit
 
 from django import forms
+from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm, UserCreationForm
 from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
 
 from .models import (
     Acreedor,
@@ -34,6 +37,46 @@ from .models import (
 )
 
 User = get_user_model()
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+COMPROBANTE_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _validate_uploaded_attachment(uploaded_file, *, allowed_extensions, max_bytes, allow_pdf=False):
+    if not uploaded_file:
+        return uploaded_file
+    if getattr(uploaded_file, "size", 0) > max_bytes:
+        max_mb = max_bytes // (1024 * 1024)
+        raise ValidationError(f"El archivo supera el límite permitido de {max_mb} MB.")
+    ext = os.path.splitext(getattr(uploaded_file, "name", "") or "")[1].lower()
+    if ext not in allowed_extensions:
+        raise ValidationError(
+            "Formato de archivo no permitido. Usa una imagen válida"
+            + (" o un PDF." if allow_pdf else ".")
+        )
+    if ext == ".pdf":
+        if not allow_pdf:
+            raise ValidationError("Formato de archivo no permitido. Usa una imagen válida.")
+        pos = uploaded_file.tell() if hasattr(uploaded_file, "tell") else None
+        try:
+            header = uploaded_file.read(5)
+        finally:
+            if pos is not None and hasattr(uploaded_file, "seek"):
+                uploaded_file.seek(pos)
+        if not header.startswith(b"%PDF-"):
+            raise ValidationError("El archivo PDF no es válido o está dañado.")
+        return uploaded_file
+
+    pos = uploaded_file.tell() if hasattr(uploaded_file, "tell") else None
+    try:
+        with Image.open(uploaded_file) as img:
+            img.verify()
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise ValidationError("El archivo no es una imagen válida.")
+    finally:
+        if pos is not None and hasattr(uploaded_file, "seek"):
+            uploaded_file.seek(pos)
+    return uploaded_file
 
 
 def _organization_permission():
@@ -670,11 +713,27 @@ class UsuarioPasswordForm(BootstrapFormMixin, SetPasswordForm):
         super().__init__(*args, **kwargs)
         self.apply_bootstrap_classes()
 
+    def clean_imagen(self):
+        return _validate_uploaded_attachment(
+            self.cleaned_data.get("imagen"),
+            allowed_extensions=IMAGE_EXTENSIONS,
+            max_bytes=5 * 1024 * 1024,
+            allow_pdf=False,
+        )
+
 
 class MiPasswordChangeForm(BootstrapFormMixin, PasswordChangeForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.apply_bootstrap_classes()
+
+    def clean_imagen(self):
+        return _validate_uploaded_attachment(
+            self.cleaned_data.get("imagen"),
+            allowed_extensions=IMAGE_EXTENSIONS,
+            max_bytes=5 * 1024 * 1024,
+            allow_pdf=False,
+        )
 
 
 class PerfilCuentaForm(BootstrapFormMixin, forms.ModelForm):
@@ -691,6 +750,14 @@ class PerfilCuentaForm(BootstrapFormMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.apply_bootstrap_classes()
+
+    def clean_imagen(self):
+        return _validate_uploaded_attachment(
+            self.cleaned_data.get("imagen"),
+            allowed_extensions=IMAGE_EXTENSIONS,
+            max_bytes=5 * 1024 * 1024,
+            allow_pdf=False,
+        )
 
 
 class PerfilUsuarioForm(BootstrapFormMixin, forms.ModelForm):
@@ -709,6 +776,14 @@ class PerfilUsuarioForm(BootstrapFormMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.apply_bootstrap_classes()
+
+    def clean_imagen(self):
+        return _validate_uploaded_attachment(
+            self.cleaned_data.get("imagen"),
+            allowed_extensions=IMAGE_EXTENSIONS,
+            max_bytes=5 * 1024 * 1024,
+            allow_pdf=False,
+        )
 
 
 class CategoriaForm(UserScopedModelForm):
@@ -949,6 +1024,14 @@ class MovimientoFinancieroForm(UserScopedModelForm):
         if self.instance.pk:
             self.fields.pop("guardar_como_atajo", None)
             self.fields.pop("nombre_atajo", None)
+
+    def clean_comprobante(self):
+        return _validate_uploaded_attachment(
+            self.cleaned_data.get("comprobante"),
+            allowed_extensions=COMPROBANTE_EXTENSIONS,
+            max_bytes=10 * 1024 * 1024,
+            allow_pdf=True,
+        )
 
     def clean(self):
         cleaned_data = super().clean()

@@ -1,4 +1,5 @@
 import calendar
+import logging
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from html import escape
@@ -7,6 +8,8 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 from .models import (
     Acreedor,
@@ -212,7 +215,7 @@ def sincronizar_deuda_compra_credito(movimiento):
         and movimiento.fecha_pago
         and movimiento.acreedor_credito_id
     )
-    deuda = Deuda.objects.filter(movimiento_origen=movimiento).first()
+    deuda = Deuda.objects.select_for_update().filter(movimiento_origen=movimiento).first()
 
     if not es_compra_credito:
         if deuda:
@@ -1281,7 +1284,7 @@ def enviar_recordatorios_tareas_telegram(
         try:
             vinculados_telegram = sync_telegram_links(config=config)
         except TelegramError:
-            pass
+            logger.exception("Error sincronizando vínculos de Telegram")
 
     ahora = timezone.localtime(ahora) if ahora else timezone.localtime()
     hoy = ahora.date()
@@ -1384,6 +1387,7 @@ def enviar_recordatorios_tareas_telegram(
                                 if channel == "email":
                                     correos_enviados += 1
                         except (TelegramError, Exception):
+                            logger.exception("Error enviando resumen diario de tareas al usuario %s", user.pk)
                             errores += 1
 
         if not solo_resumen:
@@ -1436,6 +1440,7 @@ def enviar_recordatorios_tareas_telegram(
                             if channel == "email":
                                 correos_enviados += 1
                     except (TelegramError, Exception):
+                        logger.exception("Error enviando recordatorio de tarea %s al usuario %s", tarea.pk, user.pk)
                         errores += 1
 
             org_proximas = (
@@ -1494,6 +1499,7 @@ def enviar_recordatorios_tareas_telegram(
                             if channel == "email":
                                 correos_enviados += 1
                     except (TelegramError, Exception):
+                        logger.exception("Error enviando recordatorio de tarea org %s al usuario %s", tarea.pk, user.pk)
                         errores += 1
 
     return {
@@ -1652,6 +1658,7 @@ def enviar_resumen_mensual_finanzas(*, ahora=None, usuario=None, dry_run=False):
                     if channel == "email":
                         correos += 1
             except (TelegramError, Exception):
+                logger.exception("Error enviando resumen mensual al usuario %s", user.pk)
                 errores += 1
 
     return {"resumenes_enviados": enviados, "correos_enviados": correos, "errores": errores}

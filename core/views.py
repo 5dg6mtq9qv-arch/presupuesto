@@ -1504,24 +1504,44 @@ def usuario_ia_toggle(request, pk):
     return redirect("consumo_ia_panel")
 
 
+def _is_rate_limited(request, scope, limit, window_seconds):
+    ident = f"user:{request.user.pk}" if request.user.is_authenticated else f"ip:{request.META.get('REMOTE_ADDR', 'unknown')}"
+    key = f"ratelimit:{scope}:{ident}"
+    try:
+        current = cache.get(key)
+        if current is None:
+            cache.set(key, 1, timeout=window_seconds)
+            return False
+        if int(current) >= limit:
+            return True
+        cache.incr(key)
+    except Exception:
+        return False
+    return False
+
+
 def registro(request):
     if request.user.is_authenticated:
         return redirect("dashboard")
 
     form = RegistroUsuarioForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            user = form.save(commit=False)
-            user.is_active = False
-            user.save()
-            solicitud = SolicitudRegistro.objects.create(
-                usuario=user,
-                acepto_privacidad=True,
-                fecha_aceptacion_privacidad=timezone.now(),
-                version_privacidad=PRIVACY_POLICY_VERSION,
-            )
-        _enviar_solicitud_registro_a_administrador(request, solicitud)
-        return redirect("registro_solicitado")
+    if request.method == "POST":
+        if _is_rate_limited(request, "registro", limit=10, window_seconds=3600):
+            form.add_error(None, "Has enviado demasiadas solicitudes recientemente. Inténtalo más tarde.")
+            return render(request, "registration/registro.html", {"form": form}, status=429)
+        if form.is_valid():
+            with transaction.atomic():
+                user = form.save(commit=False)
+                user.is_active = False
+                user.save()
+                solicitud = SolicitudRegistro.objects.create(
+                    usuario=user,
+                    acepto_privacidad=True,
+                    fecha_aceptacion_privacidad=timezone.now(),
+                    version_privacidad=PRIVACY_POLICY_VERSION,
+                )
+            _enviar_solicitud_registro_a_administrador(request, solicitud)
+            return redirect("registro_solicitado")
 
     return render(request, "registration/registro.html", {"form": form})
 
@@ -1584,6 +1604,10 @@ def apoyar_proyecto(request):
 @login_required
 def contacto(request):
     form = ContactoForm(request.POST or None)
+    if request.method == "POST":
+        if _is_rate_limited(request, "contacto", limit=10, window_seconds=3600):
+            form.add_error(None, "Has enviado demasiados mensajes recientemente. Inténtalo más tarde.")
+            return render(request, "core/contacto.html", {"form": form}, status=429)
     if request.method == "POST" and form.is_valid():
         user = request.user
         full_name = user.get_full_name() or "No indicado"
@@ -1869,14 +1893,15 @@ def cuenta_transferir(request):
     saldos_por_id = {item["id"]: item["saldo"] for item in resumen_cuentas}
     form = TransferenciaCuentaForm(request.POST or None, user=request.user)
     if request.method == "POST" and form.is_valid():
-        origen = CuentaFinanciera.objects.select_for_update().get(
-            pk=form.cleaned_data["cuenta_origen"].pk,
-            usuario=request.user,
-        )
-        CuentaFinanciera.objects.select_for_update().get(
-            pk=form.cleaned_data["cuenta_destino"].pk,
-            usuario=request.user,
-        )
+        origen_id = form.cleaned_data["cuenta_origen"].pk
+        destino_id = form.cleaned_data["cuenta_destino"].pk
+        locked_accounts = {
+            acc.pk: acc
+            for acc in CuentaFinanciera.objects.select_for_update()
+            .filter(pk__in=sorted({origen_id, destino_id}), usuario=request.user)
+            .order_by("pk")
+        }
+        origen = locked_accounts[origen_id]
         saldo_origen = saldo_actual_cuenta(origen)
         if form.cleaned_data["monto"] > saldo_origen:
             form.add_error(
@@ -2151,6 +2176,7 @@ def recurrente_list(request):
     q = request.GET.get("q", "").strip()
     if q:
         recurrentes = recurrentes.filter(Q(concepto__icontains=q) | Q(categoria__nombre__icontains=q) | Q(categoria__parent__nombre__icontains=q))
+    recurrentes = recurrentes.order_by("-activo", "dia_mes", "concepto", "pk")
     page_obj, list_querystring = paginate_queryset(request, recurrentes)
     return render(
         request,
@@ -2170,7 +2196,11 @@ def recurrente_list(request):
 @require_POST
 @transaction.atomic
 def recurrente_registrar_ahora(request, pk):
-    recurrente = get_object_or_404(MovimientoRecurrente, pk=pk, usuario=request.user)
+    recurrente = get_object_or_404(
+        MovimientoRecurrente.objects.select_for_update(),
+        pk=pk,
+        usuario=request.user,
+    )
     hoy = timezone.localdate()
     ya_existe = (
         MovimientoFinanciero.objects.filter(
@@ -5151,6 +5181,7 @@ def movimiento_initial_from_query(request, tipo=None):
     return None
 
 
+@transaction.atomic
 def _handle_movimiento_create(request, tipo):
     tiene_categorias, title, back_tipo, categorias_principales = movimiento_form_context(request, tipo)
     extras = movimiento_form_extras(request, tipo)
@@ -5214,8 +5245,13 @@ def movimiento_gasto_create(request):
 
 
 @login_required
+@transaction.atomic
 def movimiento_update(request, pk):
-    movimiento = get_object_or_404(MovimientoFinanciero, pk=pk, usuario=request.user)
+    movimiento = get_object_or_404(
+        MovimientoFinanciero.objects.select_for_update(),
+        pk=pk,
+        usuario=request.user,
+    )
     if AjusteSaldo.objects.filter(movimiento=movimiento).exists():
         messages.error(
             request,
@@ -5417,8 +5453,13 @@ def movimiento_confirmar(request, pk):
 
 
 @login_required
+@transaction.atomic
 def movimiento_delete(request, pk):
-    movimiento = get_object_or_404(MovimientoFinanciero, pk=pk, usuario=request.user)
+    movimiento = get_object_or_404(
+        MovimientoFinanciero.objects.select_for_update(),
+        pk=pk,
+        usuario=request.user,
+    )
     tipo = movimiento.tipo
     if request.method != "POST":
         return redirect(f"{reverse('movimiento_list')}?tipo={tipo}")
@@ -5632,7 +5673,7 @@ def deuda_create(request):
 @login_required
 @transaction.atomic
 def deuda_update(request, pk):
-    deuda = get_object_or_404(Deuda, pk=pk, usuario=request.user)
+    deuda = get_object_or_404(Deuda.objects.select_for_update(), pk=pk, usuario=request.user)
     if request.method == "POST":
         fecha_inicio_anterior = deuda.fecha_inicio
         fecha_primera_cuota_anterior = deuda.fecha_primera_cuota
@@ -5687,8 +5728,9 @@ def deuda_update(request, pk):
 
 
 @login_required
+@transaction.atomic
 def deuda_delete(request, pk):
-    deuda = get_object_or_404(Deuda, pk=pk, usuario=request.user)
+    deuda = get_object_or_404(Deuda.objects.select_for_update(), pk=pk, usuario=request.user)
     if request.method != "POST":
         return redirect("deuda_list")
     if request.method == "POST":
@@ -5701,7 +5743,7 @@ def deuda_delete(request, pk):
 @login_required
 @transaction.atomic
 def pago_create(request, deuda_id):
-    deuda = get_object_or_404(Deuda, pk=deuda_id, usuario=request.user)
+    deuda = get_object_or_404(Deuda.objects.select_for_update(), pk=deuda_id, usuario=request.user)
     if request.method == "POST":
         form = PagoDeudaForm(request.POST, user=request.user)
         if form.is_valid():
@@ -6005,8 +6047,12 @@ def pagos_mes_confirmar(request):
 @login_required
 @transaction.atomic
 def pago_delete(request, pk):
-    pago = get_object_or_404(PagoDeuda, pk=pk, deuda__usuario=request.user)
-    deuda = pago.deuda
+    pago = get_object_or_404(
+        PagoDeuda.objects.select_for_update().select_related("deuda"),
+        pk=pk,
+        deuda__usuario=request.user,
+    )
+    deuda = Deuda.objects.select_for_update().get(pk=pago.deuda_id)
     if request.method != "POST":
         return redirect("deuda_list")
     if request.method == "POST":

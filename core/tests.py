@@ -2786,7 +2786,10 @@ class GuidedFinancialFlowsTests(TestCase):
         self.assertNotContains(response, "Confirmar pago pendiente")
 
     def test_crea_deuda_solo_con_cuotas_pendientes(self):
+        from core.services import sumar_meses
+
         acreedor = Acreedor.objects.create(usuario=self.user, nombre="Banco Simple")
+        primera_cuota = timezone.localdate()
 
         response = self.client.post(
             reverse("deuda_create"),
@@ -2797,7 +2800,7 @@ class GuidedFinancialFlowsTests(TestCase):
                 "concepto": "Crédito pendiente",
                 "numero_cuotas": "3",
                 "pago_minimo": "42.50",
-                "fecha_primera_cuota": "2026-11-15",
+                "fecha_primera_cuota": primera_cuota.isoformat(),
                 "estado": Deuda.Estado.ACTIVA,
                 "nota": "",
             },
@@ -2808,16 +2811,12 @@ class GuidedFinancialFlowsTests(TestCase):
         self.assertEqual(deuda.monto_inicial, Decimal("127.50"))
         self.assertEqual(deuda.saldo_actual, Decimal("127.50"))
         self.assertEqual(deuda.numero_cuotas, 3)
-        self.assertEqual(deuda.fecha_vencimiento, datetime(2027, 1, 15).date())
+        self.assertEqual(deuda.fecha_vencimiento, sumar_meses(primera_cuota, 2))
         cuotas = list(deuda.pagos.order_by("cuota_numero"))
         self.assertEqual([cuota.monto for cuota in cuotas], [Decimal("42.50")] * 3)
         self.assertEqual(
             [cuota.fecha for cuota in cuotas],
-            [
-                datetime(2026, 11, 15).date(),
-                datetime(2026, 12, 15).date(),
-                datetime(2027, 1, 15).date(),
-            ],
+            [sumar_meses(primera_cuota, i) for i in range(3)],
         )
         self.assertTrue(all(cuota.estado == PagoDeuda.Estado.PENDIENTE for cuota in cuotas))
 
@@ -4422,7 +4421,13 @@ class PlantillaMovimientoTests(TestCase):
         self.user = get_user_model().objects.create_user(username="atajos", password="test")
         self.client.force_login(self.user)
         self.cuenta = CuentaFinanciera.objects.create(usuario=self.user, nombre="Billetera", tipo=CuentaFinanciera.Tipo.EFECTIVO)
-        self.categoria = Categoria.objects.create(usuario=self.user, nombre="Transporte", tipo=Categoria.Tipo.FINANZAS)
+        self.categoria_padre = Categoria.objects.create(usuario=self.user, nombre="Transporte", tipo=Categoria.Tipo.FINANZAS)
+        self.categoria = Categoria.objects.create(
+            usuario=self.user,
+            nombre="Bus",
+            parent=self.categoria_padre,
+            tipo=Categoria.Tipo.FINANZAS,
+        )
         self.metodo = MetodoPago.objects.create(usuario=self.user, nombre="Efectivo", tipo=MetodoPago.Tipo.EFECTIVO)
 
     def test_guardar_gasto_como_atajo_y_precargar(self):
@@ -4562,3 +4567,61 @@ class PlantillaMovimientoTests(TestCase):
         self.assertRedirects(resp, f"{reverse('movimiento_list')}?tipo=ingreso")
         mov.refresh_from_db()
         self.assertEqual(mov.tipo, MovimientoFinanciero.Tipo.INGRESO)
+
+    def test_comprobante_rechaza_archivo_html_y_svg(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        for filename, content, ctype in [
+            ("evil.html", b"<script>alert(1)</script>", "text/html"),
+            ("vector.svg", b"<svg xmlns='http://www.w3.org/2000/svg'></svg>", "image/svg+xml"),
+            ("fake.pdf", b"not-a-pdf", "application/pdf"),
+        ]:
+            resp = self.client.post(
+                reverse("movimiento_gasto_create"),
+                {
+                    "categoria": self.categoria.pk,
+                    "cuenta": self.cuenta.pk,
+                    "metodo_pago": self.metodo.pk,
+                    "concepto": f"Intento {filename}",
+                    "monto": "5.00",
+                    "fecha": "2026-12-10",
+                    "comprobante": SimpleUploadedFile(filename, content, content_type=ctype),
+                },
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("comprobante", resp.context["form"].errors)
+            self.assertFalse(MovimientoFinanciero.objects.filter(usuario=self.user, concepto=f"Intento {filename}").exists())
+
+    def test_recurrente_list_ordenado_sin_warnings(self):
+        import warnings
+        from django.core.paginator import UnorderedObjectListWarning
+
+        MovimientoRecurrente.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Zeta",
+            monto=Decimal("10.00"),
+            dia_mes=15,
+            activo=True,
+        )
+        MovimientoRecurrente.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Alfa",
+            monto=Decimal("12.00"),
+            dia_mes=5,
+            activo=True,
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UnorderedObjectListWarning)
+            resp = self.client.get(reverse("recurrente_list"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(any(issubclass(w.category, UnorderedObjectListWarning) for w in caught))
+        conceptos = [obj.concepto for obj in resp.context["page_obj"].object_list]
+        self.assertEqual(conceptos, ["Alfa", "Zeta"])

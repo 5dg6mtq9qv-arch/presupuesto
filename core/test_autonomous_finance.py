@@ -161,6 +161,9 @@ class AutonomousFinanceTests(TestCase):
         self.assertEqual(res["porcentaje_sobrecosto"], Decimal("28.00"))
         self.assertGreater(res["tasa_anual_nominal"], Decimal("40.00"))
 
+        from datetime import timedelta
+        from django.utils import timezone
+
         acreedor = Acreedor.objects.create(usuario=self.user, nombre="Banco Avance")
         form = DeudaForm(
             data={
@@ -171,7 +174,7 @@ class AutonomousFinanceTests(TestCase):
                 "numero_cuotas": "12",
                 "pago_minimo": "213.33",
                 "capital_original": "2000.00",
-                "fecha_primera_cuota": "2026-12-01",
+                "fecha_primera_cuota": (timezone.localdate() + timedelta(days=15)).isoformat(),
                 "estado": Deuda.Estado.ACTIVA,
                 "nota": "",
             },
