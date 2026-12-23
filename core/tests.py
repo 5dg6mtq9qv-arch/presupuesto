@@ -4625,3 +4625,69 @@ class PlantillaMovimientoTests(TestCase):
         self.assertFalse(any(issubclass(w.category, UnorderedObjectListWarning) for w in caught))
         conceptos = [obj.concepto for obj in resp.context["page_obj"].object_list]
         self.assertEqual(conceptos, ["Alfa", "Zeta"])
+
+    def test_dashboard_excluye_ajustes_saldo_de_ingresos_y_gastos(self):
+        from core.models import AjusteSaldo
+
+        hoy = timezone.localdate()
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.INGRESO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Salario real",
+            monto=Decimal("500.00"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        ajuste_mov = MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Conciliación bancaria",
+            monto=Decimal("120.00"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        AjusteSaldo.objects.create(
+            usuario=self.user,
+            cuenta=self.cuenta,
+            movimiento=ajuste_mov,
+            saldo_anterior=Decimal("500.00"),
+            saldo_nuevo=Decimal("380.00"),
+            diferencia=Decimal("-120.00"),
+        )
+        resp = self.client.get(reverse("dashboard"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["calculo_balance"]["ingresos"], Decimal("500.00"))
+        self.assertEqual(resp.context["calculo_balance"]["gastos"], Decimal("0"))
+        self.assertEqual(resp.context["calculo_balance"]["saldo_disponible"], Decimal("380.00"))
+
+    def test_analisis_comparacion_mes_usa_mismo_rango_mes_anterior(self):
+        hoy = timezone.localdate()
+        if hoy.month == 1:
+            prev_month_first = hoy.replace(year=hoy.year - 1, month=12, day=1)
+        else:
+            prev_month_first = hoy.replace(month=hoy.month - 1, day=1)
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Gasto día 1 mes anterior",
+            monto=Decimal("80.00"),
+            fecha=prev_month_first,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        resp = self.client.get(
+            reverse("analisis_financiero"),
+            {"periodo": "mes", "mes": str(hoy.month), "anio": str(hoy.year)},
+        )
+        self.assertEqual(resp.status_code, 200)
+        comp = resp.context["comparacion"]
+        self.assertEqual(comp["fecha_inicio"], prev_month_first)
+        self.assertEqual(comp["gastos"], Decimal("80.00"))

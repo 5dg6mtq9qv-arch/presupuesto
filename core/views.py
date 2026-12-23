@@ -3285,6 +3285,7 @@ def dashboard(request):
         MovimientoFinanciero.objects.filter(
             usuario=request.user,
             estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            ajuste_saldo__isnull=True,
             fecha__lte=hoy,
         ).order_by().annotate(
             mes=TruncMonth("fecha"),
@@ -3346,6 +3347,7 @@ def dashboard(request):
     movimientos_mes = MovimientoFinanciero.objects.filter(
         usuario=request.user,
         estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        ajuste_saldo__isnull=True,
         fecha__year=hoy.year,
         fecha__month=hoy.month,
     )
@@ -3469,6 +3471,7 @@ def dashboard(request):
     movimientos_historicos = MovimientoFinanciero.objects.filter(
         usuario=request.user,
         estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        ajuste_saldo__isnull=True,
         fecha__gte=meses[0],
         fecha__lt=add_months(inicio_mes, 1),
     )
@@ -4099,13 +4102,26 @@ def analisis_financiero(request):
     posicion_neta = margen - pagos_aplicados
     resultado_esperado = posicion_neta + ingresos_recurrentes - gastos_recurrentes - cuotas_deuda_periodo
 
-    if fecha_inicio <= hoy < fecha_fin:
-        corte_actual = hoy
-        duracion_periodo = corte_actual - fecha_inicio
+    if mes_seleccionado is not None and not dia_seleccionado and periodo in {"mes"}:
+        mes_anterior = add_months(fecha_inicio.replace(day=1), -1)
+        ultimo_dia_anterior = calendar.monthrange(mes_anterior.year, mes_anterior.month)[1]
+        dia_corte = min(hoy.day, fecha_fin.day) if (fecha_inicio <= hoy <= fecha_fin) else fecha_fin.day
+        fecha_inicio_anterior = mes_anterior
+        fecha_fin_anterior = mes_anterior.replace(day=min(dia_corte, ultimo_dia_anterior))
+    elif mes_seleccionado is None and periodo_solicitado is None:
+        anio_ant = anio_seleccionado - 1
+        corte_actual = hoy if anio_seleccionado == hoy.year else fecha_fin
+        ultimo_dia_ant = calendar.monthrange(anio_ant, corte_actual.month)[1]
+        fecha_inicio_anterior = fecha_inicio.replace(year=anio_ant, month=1, day=1)
+        fecha_fin_anterior = corte_actual.replace(year=anio_ant, day=min(corte_actual.day, ultimo_dia_ant))
     else:
-        duracion_periodo = fecha_fin - fecha_inicio
-    fecha_fin_anterior = fecha_inicio - timedelta(days=1)
-    fecha_inicio_anterior = fecha_fin_anterior - duracion_periodo
+        if fecha_inicio <= hoy < fecha_fin:
+            corte_actual = hoy
+            duracion_periodo = corte_actual - fecha_inicio
+        else:
+            duracion_periodo = fecha_fin - fecha_inicio
+        fecha_fin_anterior = fecha_inicio - timedelta(days=1)
+        fecha_inicio_anterior = fecha_fin_anterior - duracion_periodo
     movimientos_anteriores = MovimientoFinanciero.objects.filter(
         usuario=request.user,
         estado=MovimientoFinanciero.Estado.CONFIRMADO,
