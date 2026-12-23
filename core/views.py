@@ -1152,6 +1152,81 @@ def proyeccion_recurrente(user, base_fecha, saldo_inicial=Decimal("0")):
     return meses
 
 
+def proyeccion_historica(user, base_fecha, saldo_inicial=Decimal("0"), meses_horizonte=12):
+    """Estimate future balance over 3/6/12 months from recent historical averages and scheduled debt installments."""
+    inicio_actual = base_fecha.replace(day=1)
+    month_index_start = inicio_actual.month - 1 - 5
+    start_year = inicio_actual.year + month_index_start // 12
+    start_month = month_index_start % 12 + 1
+    ventana_inicio = inicio_actual.replace(year=start_year, month=start_month, day=1)
+
+    movs = MovimientoFinanciero.objects.filter(
+        usuario=user,
+        estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        ajuste_saldo__isnull=True,
+        fecha__range=(ventana_inicio, base_fecha),
+    )
+    ingresos_mes = {
+        (row["mes"].year, row["mes"].month): row["total"]
+        for row in movs.filter(tipo=MovimientoFinanciero.Tipo.INGRESO)
+        .order_by()
+        .annotate(mes=TruncMonth("fecha"))
+        .values("mes")
+        .annotate(total=Sum("monto"))
+    }
+    gastos_mes = {
+        (row["mes"].year, row["mes"].month): row["total"]
+        for row in movs.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
+        .exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
+        .order_by()
+        .annotate(mes=TruncMonth("fecha"))
+        .values("mes")
+        .annotate(total=Sum("monto"))
+    }
+    meses_activos = sorted(set(ingresos_mes.keys()) | set(gastos_mes.keys()))
+    num_meses = Decimal(len(meses_activos)) if meses_activos else Decimal("1")
+    total_ing = sum(ingresos_mes.values(), Decimal("0"))
+    total_gas = sum(gastos_mes.values(), Decimal("0"))
+    promedio_ingresos = (total_ing / num_meses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if meses_activos else Decimal("0")
+    promedio_gastos = (total_gas / num_meses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if meses_activos else Decimal("0")
+
+    saldo = Decimal(saldo_inicial)
+    serie = []
+    for offset in range(1, meses_horizonte + 1):
+        month_index = base_fecha.month - 1 + offset
+        year = base_fecha.year + month_index // 12
+        month = month_index % 12 + 1
+        fecha_inicio = base_fecha.replace(year=year, month=month, day=1)
+        fecha_fin = fecha_inicio.replace(day=calendar.monthrange(year, month)[1])
+        cuotas, _total = cuotas_deudas_programadas(user, fecha_inicio, fecha_fin)
+        pagos_deuda = sum(
+            (item["monto"] for item in cuotas if item["estado"] == PagoDeuda.Estado.PENDIENTE),
+            Decimal("0"),
+        )
+        flujo_neto = promedio_ingresos - promedio_gastos - pagos_deuda
+        saldo += flujo_neto
+        serie.append(
+            {
+                "mes": f"{month:02d}/{year}",
+                "ingresos": float(promedio_ingresos),
+                "gastos": float(promedio_gastos),
+                "deudas": float(pagos_deuda),
+                "flujo_neto": float(flujo_neto),
+                "saldo": float(saldo),
+            }
+        )
+    return {
+        "meses_base": len(meses_activos),
+        "promedio_ingresos": float(promedio_ingresos),
+        "promedio_gastos": float(promedio_gastos),
+        "saldo_inicial": float(saldo_inicial),
+        "labels": [item["mes"] for item in serie],
+        "saldo": [item["saldo"] for item in serie],
+        "deudas": [item["deudas"] for item in serie],
+        "flujo_neto": [item["flujo_neto"] for item in serie],
+    }
+
+
 def paginate_queryset(request, queryset, per_page=10):
     page_obj = Paginator(queryset, per_page).get_page(request.GET.get("page"))
     query = request.GET.copy()
@@ -3535,6 +3610,7 @@ def dashboard(request):
     )
     top_gastos = gastos_mes_reales.select_related("categoria__parent").order_by("-monto")[:5]
     proyeccion = proyeccion_recurrente(request.user, hoy, saldo_inicial=saldo_disponible)
+    estimado_historico = proyeccion_historica(request.user, hoy, saldo_inicial=saldo_disponible, meses_horizonte=12)
 
     def add_months(fecha, months):
         month_index = fecha.month - 1 + months
@@ -3705,6 +3781,7 @@ def dashboard(request):
             "deudas": [item["deudas"] for item in proyeccion],
             "saldo": [item["saldo"] for item in proyeccion],
         },
+        "estimadoHistorico": estimado_historico,
     }
     if request.user.is_staff:
         chart_data["tareas"] = {
@@ -4702,6 +4779,7 @@ def analisis_financiero(request):
             "values": [float(row["total"]) for row in tag_rows],
             "colors": [row["etiquetas__color"] or "#14a89a" for row in tag_rows],
         },
+        "estimadoHistorico": proyeccion_historica(request.user, hoy, saldo_inicial=saldo_disponible, meses_horizonte=12),
     }
 
     return render(
@@ -5131,6 +5209,19 @@ def movimiento_list(request):
         movimientos = movimientos.order_by("acreedor_credito__nombre", "-fecha", "-pk")
     elif active_tipo == MovimientoFinanciero.Tipo.GASTO and orden == "acreedor_desc":
         movimientos = movimientos.order_by("-acreedor_credito__nombre", "-fecha", "-pk")
+    resumen_filtrado = movimientos.exclude(estado=MovimientoFinanciero.Estado.ELIMINADO).aggregate(
+        cantidad=Count("id", distinct=True),
+        total=Coalesce(Sum("monto"), Decimal("0")),
+    )
+    hoy = timezone.localdate()
+    inicio_mes = hoy.replace(day=1)
+    fin_mes_pasado = inicio_mes - timedelta(days=1)
+    inicio_mes_pasado = fin_mes_pasado.replace(day=1)
+    hace_7_dias = hoy - timedelta(days=6)
+    filtros_avanzados_activos = any([fecha_desde, fecha_hasta, metodo_id, acreedor_id, orden, etiqueta_id])
+    filtros_activos_count = sum(
+        1 for val in [q, estado, categoria_id, cuenta_id, fecha_desde, fecha_hasta, metodo_id, acreedor_id, orden, etiqueta_id] if val
+    )
     page_obj, list_querystring = paginate_queryset(request, movimientos)
     categorias = Categoria.objects.filter(
         usuario=request.user,
@@ -5166,6 +5257,16 @@ def movimiento_list(request):
             "metodos": MetodoPago.objects.filter(usuario=request.user, activo=True).order_by("nombre"),
             "acreedores": Acreedor.objects.filter(usuario=request.user).order_by("nombre"),
             "etiquetas": Etiqueta.objects.filter(usuario=request.user).order_by("nombre"),
+            "resumen_filtrado": resumen_filtrado,
+            "filtros_avanzados_activos": filtros_avanzados_activos,
+            "filtros_activos_count": filtros_activos_count,
+            "quick_dates": {
+                "hoy": hoy.isoformat(),
+                "inicio_mes": inicio_mes.isoformat(),
+                "inicio_mes_pasado": inicio_mes_pasado.isoformat(),
+                "fin_mes_pasado": fin_mes_pasado.isoformat(),
+                "hace_7_dias": hace_7_dias.isoformat(),
+            },
             "filters": {"q": q, "estado": estado, "categoria": categoria_id, "cuenta": cuenta_id, "metodo": metodo_id, "acreedor": acreedor_id, "orden": orden, "etiqueta": etiqueta_id, "fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta},
         },
     )

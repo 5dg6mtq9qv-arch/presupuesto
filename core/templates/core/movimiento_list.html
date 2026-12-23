@@ -22,28 +22,26 @@
 </div>
 
 <section class="panel">
-  <form class="filter-form" method="get">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap; margin-bottom:.75rem;">
+    <div style="display:flex; gap:.4rem; flex-wrap:wrap; align-items:center;">
+      <span class="muted small" style="font-weight:600;">Rango rápido:</span>
+      <a class="btn btn-sm {% if filters.fecha_desde == quick_dates.hace_7_dias and filters.fecha_hasta == quick_dates.hoy %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="?tipo={{ active_tipo }}&amp;fecha_desde={{ quick_dates.hace_7_dias }}&amp;fecha_hasta={{ quick_dates.hoy }}">Últimos 7 días</a>
+      <a class="btn btn-sm {% if filters.fecha_desde == quick_dates.inicio_mes and filters.fecha_hasta == quick_dates.hoy %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="?tipo={{ active_tipo }}&amp;fecha_desde={{ quick_dates.inicio_mes }}&amp;fecha_hasta={{ quick_dates.hoy }}">Este mes</a>
+      <a class="btn btn-sm {% if filters.fecha_desde == quick_dates.inicio_mes_pasado and filters.fecha_hasta == quick_dates.fin_mes_pasado %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="?tipo={{ active_tipo }}&amp;fecha_desde={{ quick_dates.inicio_mes_pasado }}&amp;fecha_hasta={{ quick_dates.fin_mes_pasado }}">Mes pasado</a>
+      <a class="btn btn-sm {% if not filters.fecha_desde and not filters.fecha_hasta %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="?tipo={{ active_tipo }}">Todo</a>
+    </div>
+    {% if filtros_activos_count %}
+      <a class="btn btn-sm btn-light" href="{% url 'movimiento_list' %}?tipo={{ active_tipo }}">
+        <span class="material-symbols-outlined">filter_alt_off</span>
+        <span>Limpiar ({{ filtros_activos_count }})</span>
+      </a>
+    {% endif %}
+  </div>
+  <form class="filter-form" method="get" data-auto-filter-form>
     <input type="hidden" name="tipo" value="{{ active_tipo }}">
     <div>
       <label for="q">Buscar</label>
       <input class="form-control" id="q" name="q" value="{{ filters.q }}" placeholder="Descripción o categoría">
-    </div>
-    <div>
-      <label for="fecha_desde">Fecha desde</label>
-      <input class="form-control" type="date" id="fecha_desde" name="fecha_desde" value="{{ filters.fecha_desde }}">
-    </div>
-    <div>
-      <label for="fecha_hasta">Fecha hasta</label>
-      <input class="form-control" type="date" id="fecha_hasta" name="fecha_hasta" value="{{ filters.fecha_hasta }}">
-    </div>
-    <div>
-      <label for="categoria">Categoría</label>
-      <select class="form-select" id="categoria" name="categoria">
-        <option value="">Todas</option>
-        {% for categoria in categorias %}
-          <option value="{{ categoria.pk }}"{% if filters.categoria == categoria.pk|stringformat:"s" %} selected{% endif %}>{% if categoria.parent %}{{ categoria.parent.nombre }} > {% endif %}{{ categoria.nombre }}</option>
-        {% endfor %}
-      </select>
     </div>
     <div>
       <label for="estado">Estado</label>
@@ -55,6 +53,15 @@
       </select>
     </div>
     <div>
+      <label for="categoria">Categoría</label>
+      <select class="form-select" id="categoria" name="categoria">
+        <option value="">Todas</option>
+        {% for categoria in categorias %}
+          <option value="{{ categoria.pk }}"{% if filters.categoria == categoria.pk|stringformat:"s" %} selected{% endif %}>{% if categoria.parent %}{{ categoria.parent.nombre }} > {% endif %}{{ categoria.nombre }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
       <label for="cuenta">Cuenta</label>
       <select class="form-select" id="cuenta" name="cuenta">
         <option value="">Todas</option>
@@ -63,46 +70,67 @@
         {% endfor %}
       </select>
     </div>
-    <div>
-      <label for="metodo">Método</label>
-      <select class="form-select" id="metodo" name="metodo">
-        <option value="">Todos</option>
-        {% for metodo in metodos %}
-          <option value="{{ metodo.pk }}"{% if filters.metodo == metodo.pk|stringformat:"s" %} selected{% endif %}>{{ metodo.nombre }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    {% if active_tipo == 'gasto' %}
-    <div>
-      <label for="acreedor">Acreedor del crédito</label>
-      <select class="form-select" id="acreedor" name="acreedor">
-        <option value="">Todos</option>
-        {% for acreedor in acreedores %}<option value="{{ acreedor.pk }}"{% if filters.acreedor == acreedor.pk|stringformat:"s" %} selected{% endif %}>{{ acreedor.nombre }}</option>{% endfor %}
-      </select>
-    </div>
-    <div>
-      <label for="orden">Ordenar</label>
-      <select class="form-select" id="orden" name="orden">
-        <option value="">Orden habitual</option>
-        <option value="acreedor"{% if filters.orden == 'acreedor' %} selected{% endif %}>Acreedor A–Z</option>
-        <option value="acreedor_desc"{% if filters.orden == 'acreedor_desc' %} selected{% endif %}>Acreedor Z–A</option>
-      </select>
-    </div>
-    {% endif %}
-    <div>
-      <label for="etiqueta">Etiqueta</label>
-      <select class="form-select" id="etiqueta" name="etiqueta">
-        <option value="">Todas</option>
-        {% for etiqueta in etiquetas %}
-          <option value="{{ etiqueta.pk }}"{% if filters.etiqueta == etiqueta.pk|stringformat:"s" %} selected{% endif %}>{{ etiqueta.nombre }}</option>
-        {% endfor %}
-      </select>
-    </div>
     <button class="btn btn-primary btn-icon" type="submit" title="Filtrar" aria-label="Filtrar">
       <span class="material-symbols-outlined">filter_alt</span>
     </button>
+    <details style="grid-column: 1 / -1; margin-top: .25rem;"{% if filtros_avanzados_activos %} open{% endif %}>
+      <summary class="muted small" style="cursor:pointer; font-weight:600; user-select:none;">Más filtros (fechas, método, etiqueta{% if active_tipo == 'gasto' %}, acreedor{% endif %})</summary>
+      <div class="filter-form" style="margin-top:.65rem;">
+        <div>
+          <label for="fecha_desde">Fecha desde</label>
+          <input class="form-control" type="date" id="fecha_desde" name="fecha_desde" value="{{ filters.fecha_desde }}">
+        </div>
+        <div>
+          <label for="fecha_hasta">Fecha hasta</label>
+          <input class="form-control" type="date" id="fecha_hasta" name="fecha_hasta" value="{{ filters.fecha_hasta }}">
+        </div>
+        <div>
+          <label for="metodo">Método</label>
+          <select class="form-select" id="metodo" name="metodo">
+            <option value="">Todos</option>
+            {% for metodo in metodos %}
+              <option value="{{ metodo.pk }}"{% if filters.metodo == metodo.pk|stringformat:"s" %} selected{% endif %}>{{ metodo.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% if active_tipo == 'gasto' %}
+        <div>
+          <label for="acreedor">Acreedor del crédito</label>
+          <select class="form-select" id="acreedor" name="acreedor">
+            <option value="">Todos</option>
+            {% for acreedor in acreedores %}<option value="{{ acreedor.pk }}"{% if filters.acreedor == acreedor.pk|stringformat:"s" %} selected{% endif %}>{{ acreedor.nombre }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="orden">Ordenar</label>
+          <select class="form-select" id="orden" name="orden">
+            <option value="">Orden habitual</option>
+            <option value="acreedor"{% if filters.orden == 'acreedor' %} selected{% endif %}>Acreedor A–Z</option>
+            <option value="acreedor_desc"{% if filters.orden == 'acreedor_desc' %} selected{% endif %}>Acreedor Z–A</option>
+          </select>
+        </div>
+        {% endif %}
+        <div>
+          <label for="etiqueta">Etiqueta</label>
+          <select class="form-select" id="etiqueta" name="etiqueta">
+            <option value="">Todas</option>
+            {% for etiqueta in etiquetas %}
+              <option value="{{ etiqueta.pk }}"{% if filters.etiqueta == etiqueta.pk|stringformat:"s" %} selected{% endif %}>{{ etiqueta.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </details>
   </form>
+  <p class="muted mt-2 mb-0 small" role="status">
+    <strong>{{ resumen_filtrado.cantidad }}</strong> movimiento{{ resumen_filtrado.cantidad|pluralize:"s" }} · Total: <strong class="amount">${{ resumen_filtrado.total|floatformat:2 }}</strong>
+  </p>
 </section>
+<script>
+  document.querySelectorAll("[data-auto-filter-form] select, [data-auto-filter-form] input[type='date']").forEach(el => {
+    el.addEventListener("change", () => el.form?.submit());
+  });
+</script>
 
 <section class="panel">
   <div class="table-wrap">

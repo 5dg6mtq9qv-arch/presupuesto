@@ -372,6 +372,30 @@
     </div>
   </section>
 
+  <section class="panel chart-panel chart-panel-wide">
+    <div class="panel-heading">
+      <div>
+        <h2>Estimado de dinero según tu historial</h2>
+        <p class="muted mb-0" data-hist-summary>Calculado con tu promedio mensual real de ingresos y gastos más las cuotas ya programadas.</p>
+      </div>
+      <div class="chart-toolbar">
+        <div class="chart-control-group" aria-label="Horizonte de estimado histórico">
+          <button class="chart-control" type="button" data-hist-horizon="3">3 meses</button>
+          <button class="chart-control is-active" type="button" data-hist-horizon="6">6 meses</button>
+          <button class="chart-control" type="button" data-hist-horizon="12">12 meses</button>
+        </div>
+      </div>
+    </div>
+    <div class="chart-insights">
+      <div class="chart-insight"><small>Saldo estimado al cierre</small><strong data-hist-final>0,00</strong></div>
+      <div class="chart-insight"><small>Promedio ingresos / gastos</small><strong data-hist-avg>0,00 / 0,00</strong></div>
+      <div class="chart-insight"><small>Punto más bajo</small><strong data-hist-low>0,00</strong></div>
+    </div>
+    <div class="chart-box">
+      <canvas id="estimadoHistoricoChart"></canvas>
+    </div>
+  </section>
+
   <section class="panel">
     <div class="panel-heading">
       <div>
@@ -744,6 +768,40 @@
       payTagChart.update();
       updatePayTagSummary(mode);
     }));
+
+    const hist = data.estimadoHistorico || {labels: [], saldo: [], deudas: [], promedio_ingresos: 0, promedio_gastos: 0, meses_base: 0};
+    let histHorizon = 6;
+    const histChart = new Chart(document.getElementById("estimadoHistoricoChart"), {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: "Saldo estimado", data: [], borderColor: "#14a89a", backgroundColor: "rgba(20, 168, 154, .14)", pointBackgroundColor: ctx => Number(ctx.raw) < 0 ? "#ef4a4a" : "#14a89a", pointRadius: 4, fill: true, tension: .3, borderWidth: 3 },
+          { label: "Cuotas programadas", data: [], type: "bar", backgroundColor: "rgba(99, 102, 241, .68)", borderRadius: 6 },
+        ],
+      },
+      options: moneyOptions,
+    });
+    const setHistText = (sel, val) => { const el = document.querySelector(sel); if (el) el.textContent = val; };
+    const renderHist = () => {
+      histChart.data.labels = (hist.labels || []).slice(0, histHorizon);
+      const balances = (hist.saldo || []).slice(0, histHorizon).map(Number);
+      histChart.data.datasets[0].data = balances;
+      histChart.data.datasets[1].data = (hist.deudas || []).slice(0, histHorizon).map(Number);
+      histChart.update();
+      const cierre = balances.at(-1) || 0;
+      const minimo = balances.length ? Math.min(...balances) : 0;
+      setHistText("[data-hist-final]", moneyFormatter.format(cierre));
+      setHistText("[data-hist-avg]", `${moneyFormatter.format(hist.promedio_ingresos || 0)} / ${moneyFormatter.format(hist.promedio_gastos || 0)}`);
+      setHistText("[data-hist-low]", moneyFormatter.format(minimo));
+      setSummary("[data-hist-summary]", `Basado en ${hist.meses_base || 0} mes(es) con historial real y tus cuotas pendientes a ${histHorizon} meses.`);
+    };
+    document.querySelectorAll("[data-hist-horizon]").forEach(btn => btn.addEventListener("click", () => {
+      histHorizon = Number(btn.dataset.histHorizon) || 6;
+      document.querySelectorAll("[data-hist-horizon]").forEach(b => b.classList.toggle("is-active", b === btn));
+      renderHist();
+    }));
+    renderHist();
   })();
 </script>
 {% endblock %}

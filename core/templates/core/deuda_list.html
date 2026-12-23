@@ -46,13 +46,22 @@
       </a>
     {% endif %}
   </div>
-  <form class="filter-form debt-filter-form" method="get">
+  <form class="filter-form debt-filter-form" method="get" data-auto-debt-filter>
     <div class="debt-search-field">
       <label for="q">Buscar</label>
       <div class="input-with-icon">
         <span class="material-symbols-outlined">search</span>
         <input class="form-control" id="q" name="q" value="{{ filters.q }}" placeholder="Ej.: Pichincha o plan de internet">
       </div>
+    </div>
+    <div>
+      <label for="estado">Estado</label>
+      <select class="form-select" id="estado" name="estado">
+        <option value="">Todos los estados</option>
+        <option value="activa"{% if filters.estado == "activa" %} selected{% endif %}>Activa</option>
+        <option value="pagada"{% if filters.estado == "pagada" %} selected{% endif %}>Pagada</option>
+        <option value="cancelada"{% if filters.estado == "cancelada" %} selected{% endif %}>Cancelada</option>
+      </select>
     </div>
     <div>
       <label for="acreedor">Acreedor</label>
@@ -73,52 +82,53 @@
         <option value="acreedor_desc"{% if filters.orden == "acreedor_desc" %} selected{% endif %}>Acreedor Z–A</option>
       </select>
     </div>
-    <div>
-      <label for="categoria">Categoría</label>
-      <select class="form-select" id="categoria" name="categoria">
-        <option value="">Todas las categorías</option>
-        {% for categoria in categorias %}
-          <option value="{{ categoria.pk }}"{% if filters.categoria == categoria.pk|stringformat:"s" %} selected{% endif %}>{% if categoria.parent %}{{ categoria.parent.nombre }} › {% endif %}{{ categoria.nombre }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div>
-      <label for="estado">Estado</label>
-      <select class="form-select" id="estado" name="estado">
-        <option value="">Todos los estados</option>
-        <option value="activa"{% if filters.estado == "activa" %} selected{% endif %}>Activa</option>
-        <option value="pagada"{% if filters.estado == "pagada" %} selected{% endif %}>Pagada</option>
-        <option value="cancelada"{% if filters.estado == "cancelada" %} selected{% endif %}>Cancelada</option>
-      </select>
-    </div>
-    <div>
-      <label for="modalidad">Modalidad</label>
-      <select class="form-select" id="modalidad" name="modalidad">
-        <option value="">Corriente y diferido</option>
-        <option value="corriente"{% if filters.modalidad == "corriente" %} selected{% endif %}>Corriente (1 cuota)</option>
-        <option value="diferido"{% if filters.modalidad == "diferido" %} selected{% endif %}>Diferido (en cuotas)</option>
-      </select>
-    </div>
-    <div>
-      <label for="pago_desde">Fecha de pago desde</label>
-      <input class="form-control" id="pago_desde" name="pago_desde" type="date" value="{{ filters.pago_desde }}">
-    </div>
-    <div>
-      <label for="pago_hasta">Fecha de pago hasta</label>
-      <input class="form-control" id="pago_hasta" name="pago_hasta" type="date" value="{{ filters.pago_hasta }}">
-    </div>
-    <div>
-      <label for="generacion_desde">Fecha de generación desde</label>
-      <input class="form-control" id="generacion_desde" name="generacion_desde" type="date" value="{{ filters.generacion_desde }}">
-    </div>
-    <div>
-      <label for="generacion_hasta">Fecha de generación hasta</label>
-      <input class="form-control" id="generacion_hasta" name="generacion_hasta" type="date" value="{{ filters.generacion_hasta }}">
-    </div>
     <button class="btn btn-primary debt-filter-submit" type="submit">
       <span class="material-symbols-outlined">filter_alt</span><span>Aplicar</span>
     </button>
+    <details style="grid-column: 1 / -1; margin-top: .25rem;"{% if filters.categoria or filters.modalidad or filters.pago_desde or filters.pago_hasta or filters.generacion_desde or filters.generacion_hasta %} open{% endif %}>
+      <summary class="muted small" style="cursor:pointer; font-weight:600; user-select:none;">Más filtros (categoría, modalidad y fechas)</summary>
+      <div class="filter-form debt-filter-form" style="margin-top:.65rem;">
+        <div>
+          <label for="categoria">Categoría</label>
+          <select class="form-select" id="categoria" name="categoria">
+            <option value="">Todas las categorías</option>
+            {% for categoria in categorias %}
+              <option value="{{ categoria.pk }}"{% if filters.categoria == categoria.pk|stringformat:"s" %} selected{% endif %}>{% if categoria.parent %}{{ categoria.parent.nombre }} › {% endif %}{{ categoria.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="modalidad">Modalidad</label>
+          <select class="form-select" id="modalidad" name="modalidad">
+            <option value="">Corriente y diferido</option>
+            <option value="corriente"{% if filters.modalidad == "corriente" %} selected{% endif %}>Corriente (1 cuota)</option>
+            <option value="diferido"{% if filters.modalidad == "diferido" %} selected{% endif %}>Diferido (en cuotas)</option>
+          </select>
+        </div>
+        <div>
+          <label for="pago_desde">Fecha de pago desde</label>
+          <input class="form-control" id="pago_desde" name="pago_desde" type="date" value="{{ filters.pago_desde }}">
+        </div>
+        <div>
+          <label for="pago_hasta">Fecha de pago hasta</label>
+          <input class="form-control" id="pago_hasta" name="pago_hasta" type="date" value="{{ filters.pago_hasta }}">
+        </div>
+        <div>
+          <label for="generacion_desde">Fecha de generación desde</label>
+          <input class="form-control" id="generacion_desde" name="generacion_desde" type="date" value="{{ filters.generacion_desde }}">
+        </div>
+        <div>
+          <label for="generacion_hasta">Fecha de generación hasta</label>
+          <input class="form-control" id="generacion_hasta" name="generacion_hasta" type="date" value="{{ filters.generacion_hasta }}">
+        </div>
+      </div>
+    </details>
   </form>
+  <script>
+    document.querySelectorAll("[data-auto-debt-filter] select, [data-auto-debt-filter] input[type='date']").forEach(el => {
+      el.addEventListener("change", () => el.form?.submit());
+    });
+  </script>
   <p class="muted mt-3 mb-0" role="status">
     <strong>{{ cantidad_deudas_filtradas }}</strong> deuda{{ cantidad_deudas_filtradas|pluralize:"s" }} encontrada{{ cantidad_deudas_filtradas|pluralize:"s" }}
     · Saldo pendiente total: <strong class="amount">{{ saldo_deudas_filtradas|floatformat:2 }}</strong>

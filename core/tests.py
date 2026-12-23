@@ -4765,4 +4765,44 @@ class PlantillaMovimientoTests(TestCase):
         resp = self.client.get(reverse("dashboard"))
         self.assertEqual(resp.status_code, 200)
         self.assertIn("deudas", resp.context["chart_data"]["flujoMensual"])
+        self.assertIn("estimadoHistorico", resp.context["chart_data"])
+        self.assertEqual(len(resp.context["chart_data"]["estimadoHistorico"]["labels"]), 12)
         self.assertContains(resp, "Crear presupuesto")
+
+    def test_estimado_historico_y_movimiento_list_resumen(self):
+        hoy = timezone.localdate()
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.INGRESO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Ingreso base",
+            monto=Decimal("1000.00"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Gasto base",
+            monto=Decimal("400.00"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        analisis_resp = self.client.get(reverse("analisis_financiero"))
+        self.assertEqual(analisis_resp.status_code, 200)
+        hist = analisis_resp.context["chart_data"]["estimadoHistorico"]
+        self.assertEqual(len(hist["labels"]), 12)
+        self.assertEqual(hist["promedio_ingresos"], 1000.0)
+        self.assertEqual(hist["promedio_gastos"], 400.0)
+        self.assertAlmostEqual(hist["saldo"][-1], 600.0 + 12 * 600.0, places=2)
+
+        list_resp = self.client.get(reverse("movimiento_list"), {"tipo": "gasto"})
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.context["resumen_filtrado"]["cantidad"], 1)
+        self.assertEqual(list_resp.context["resumen_filtrado"]["total"], Decimal("400.00"))
+        self.assertContains(list_resp, "Este mes")
