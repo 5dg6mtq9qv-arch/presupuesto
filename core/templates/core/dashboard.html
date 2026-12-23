@@ -214,8 +214,9 @@
     </div>
     <div class="chart-insights">
       <div class="chart-insight"><small>Lo que entró</small><strong data-flow-income>0,00</strong></div>
-      <div class="chart-insight"><small>Lo que salió</small><strong data-flow-expense>0,00</strong></div>
-      <div class="chart-insight" data-flow-margin-card><small>Lo que te queda</small><strong data-flow-margin>0,00</strong></div>
+      <div class="chart-insight"><small>Gasto directo</small><strong data-flow-expense>0,00</strong></div>
+      <div class="chart-insight"><small>Pago deudas</small><strong data-flow-debt>0,00</strong></div>
+      <div class="chart-insight" data-flow-margin-card><small>Te queda</small><strong data-flow-margin>0,00</strong></div>
     </div>
     <div class="chart-box">
       <canvas id="flujoChart"></canvas>
@@ -267,8 +268,16 @@
       <div class="chart-insight" data-budget-alert-card><small>Al 80% o más del límite</small><strong data-budget-alerts>0</strong></div>
     </div>
     <div class="chart-box chart-box-small">
-      <canvas id="presupuestoChart"></canvas>
-      <div class="chart-empty" data-budget-empty hidden>No hay categorías en el nivel de alerta.</div>
+      {% if presupuesto.items %}
+        <canvas id="presupuestoChart"></canvas>
+        <div class="chart-empty" data-budget-empty hidden>No hay categorías en el nivel de alerta.</div>
+      {% else %}
+        <canvas id="presupuestoChart" hidden></canvas>
+        <div class="chart-empty">
+          <p class="mb-2">Aún no tienes presupuestos configurados para este mes.</p>
+          <a class="btn btn-sm btn-outline-primary" href="{% url 'presupuesto_list' %}">Crear presupuesto</a>
+        </div>
+      {% endif %}
     </div>
   </section>
 
@@ -777,8 +786,9 @@
         labels: data.flujoMensual.labels,
         datasets: [
           { label: "Lo que entra", data: data.flujoMensual.ingresos, backgroundColor: "rgba(69, 179, 105, .82)", borderColor: "#45b369", borderWidth: 2, borderRadius: 7 },
-          { label: "Lo que sale", data: data.flujoMensual.gastos, backgroundColor: "rgba(244, 148, 30, .82)", borderColor: "#f4941e", borderWidth: 2, borderRadius: 7 },
-          { label: "Lo que te queda", data: data.flujoMensual.margen, type: "line", borderColor: "#25a194", backgroundColor: "rgba(37, 161, 148, .12)", pointBackgroundColor: "#25a194", pointRadius: 4, pointHoverRadius: 6, tension: .35, borderWidth: 3 },
+          { label: "Gasto directo", data: data.flujoMensual.gastos, backgroundColor: "rgba(244, 148, 30, .82)", borderColor: "#f4941e", borderWidth: 2, borderRadius: 7 },
+          { label: "Pago deudas", data: data.flujoMensual.deudas || [], backgroundColor: "rgba(99, 102, 241, .78)", borderColor: "#6366f1", borderWidth: 2, borderRadius: 7 },
+          { label: "Te queda", data: data.flujoMensual.margen, type: "line", borderColor: "#25a194", backgroundColor: "rgba(37, 161, 148, .12)", pointBackgroundColor: "#25a194", pointRadius: 4, pointHoverRadius: 6, tension: .35, borderWidth: 3 },
         ],
       },
       options: standardOptions(),
@@ -787,26 +797,28 @@
     const renderFlow = () => {
       const source = flowSources[flowRange];
       flowChart.data.labels = source.labels;
-      [source.ingresos, source.gastos, source.margen].forEach((values, index) => {
+      [source.ingresos, source.gastos, source.deudas || [], source.margen].forEach((values, index) => {
         const dataset = flowChart.data.datasets[index];
         dataset.data = values;
-        dataset.type = flowMode === "trend" || index === 2 ? "line" : "bar";
-        dataset.fill = flowMode === "trend" && index === 2;
+        dataset.type = flowMode === "trend" || index === 3 ? "line" : "bar";
+        dataset.fill = flowMode === "trend" && index === 3;
         dataset.tension = flowMode === "trend" ? .32 : .2;
-        dataset.pointRadius = flowMode === "trend" || index === 2 ? 4 : 0;
-        dataset.borderWidth = flowMode === "trend" || index === 2 ? 3 : 2;
+        dataset.pointRadius = flowMode === "trend" || index === 3 ? 4 : 0;
+        dataset.borderWidth = flowMode === "trend" || index === 3 ? 3 : 2;
       });
       const income = sum(source.ingresos);
       const expense = sum(source.gastos);
+      const debt = sum(source.deudas || []);
       const margin = sum(source.margen);
       setText("[data-flow-income]", money.format(income));
       setText("[data-flow-expense]", money.format(expense));
+      setText("[data-flow-debt]", money.format(debt));
       setText("[data-flow-margin]", money.format(margin));
       setText(
         "[data-flow-summary]",
         margin >= 0
-          ? `En este rango entraron ${money.format(income)} y salieron ${money.format(expense)}; te quedan ${money.format(margin)}.`
-          : `En este rango salieron ${money.format(expense)} frente a ${money.format(income)} de entradas (diferencia de ${money.format(Math.abs(margin))}).`
+          ? `En este rango entraron ${money.format(income)}, gastaste ${money.format(expense)} y pagaste ${money.format(debt)} de deudas; te quedan ${money.format(margin)}.`
+          : `En este rango salieron ${money.format(expense + debt)} (${money.format(expense)} en gastos + ${money.format(debt)} en deudas) frente a ${money.format(income)} de entradas.`
       );
       const marginCard = document.querySelector("[data-flow-margin-card]");
       marginCard?.classList.toggle("is-positive", margin >= 0);

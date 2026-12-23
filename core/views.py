@@ -962,9 +962,17 @@ def gastos_por_categoria(queryset, limit, extras=None):
             acumulado[nombre] = {"categoria": nombre, "color": color, "total": Decimal("0")}
         acumulado[nombre]["total"] += movimiento["monto"]
 
+    ordered = sorted(acumulado.values(), key=lambda value: value["total"], reverse=True)
+    if limit and limit > 1 and len(ordered) > limit:
+        principales = ordered[: limit - 1]
+        otros_total = sum((item["total"] for item in ordered[limit - 1 :]), Decimal("0"))
+        if otros_total > 0:
+            principales.append({"categoria": "Otros", "color": "#94a3b8", "total": otros_total})
+        ordered = principales
+
     return [
         {**item, "total": float(item["total"])}
-        for item in sorted(acumulado.values(), key=lambda value: value["total"], reverse=True)[:limit]
+        for item in ordered
     ]
 
 
@@ -972,6 +980,7 @@ def movimientos_confirmados_mes(user, fecha):
     return MovimientoFinanciero.objects.filter(
         usuario=user,
         estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        ajuste_saldo__isnull=True,
         fecha__year=fecha.year,
         fecha__month=fecha.month,
     )
@@ -2405,25 +2414,42 @@ def finance_object_delete(request, kind, pk):
     return redirect(back_url)
 
 
+def _apply_report_filters(request, user, movimientos_qs):
+    categoria_id = request.GET.get("categoria", "")
+    subcategoria_id = request.GET.get("subcategoria", "")
+    etiqueta_ids = [int(v) for v in request.GET.getlist("etiquetas") if v.isdigit()]
+    categoria_ids = []
+    if subcategoria_id.isdigit():
+        sub = Categoria.objects.filter(pk=int(subcategoria_id), usuario=user).first()
+        if sub:
+            categoria_ids = [sub.pk]
+    elif categoria_id.isdigit():
+        cat = Categoria.objects.filter(pk=int(categoria_id), usuario=user).first()
+        if cat:
+            categoria_ids = [cat.pk, *cat.subcategorias.values_list("pk", flat=True)]
+    if categoria_ids:
+        movimientos_qs = movimientos_qs.filter(categoria_id__in=categoria_ids)
+    if etiqueta_ids:
+        movimientos_qs = movimientos_qs.filter(etiquetas__id__in=etiqueta_ids).distinct()
+    return movimientos_qs, categoria_ids, etiqueta_ids
+
+
 @login_required
 def reporte_financiero_csv(request):
     hoy = timezone.localdate()
     fecha_inicio = parse_date(request.GET.get("fecha_inicio", "")) or hoy.replace(day=1)
     fecha_fin = parse_date(request.GET.get("fecha_fin", "")) or hoy
+    if fecha_inicio > fecha_fin:
+        fecha_inicio, fecha_fin = fecha_fin, fecha_inicio
     movimientos_base_periodo = MovimientoFinanciero.objects.filter(
         usuario=request.user,
         estado=MovimientoFinanciero.Estado.CONFIRMADO,
         fecha__range=(fecha_inicio, fecha_fin),
     )
-    ajustes_periodo_ingreso = movimientos_base_periodo.filter(
-        ajuste_saldo__isnull=False,
-        tipo=MovimientoFinanciero.Tipo.INGRESO,
-    ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
-    ajustes_periodo_gasto = movimientos_base_periodo.filter(
-        ajuste_saldo__isnull=False,
-        tipo=MovimientoFinanciero.Tipo.GASTO,
-    ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
     movimientos = movimientos_base_periodo.filter(ajuste_saldo__isnull=True).select_related("categoria__parent", "cuenta", "metodo_pago").prefetch_related("etiquetas")
+    movimientos, _, _ = _apply_report_filters(request, request.user, movimientos)
+    if request.GET.get("vista") == "caja":
+        movimientos = movimientos.exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
 
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = f'attachment; filename="reporte-financiero-{fecha_inicio}-{fecha_fin}.csv"'
@@ -2476,6 +2502,7 @@ def reporte_financiero_pdf(request):
         tipo=MovimientoFinanciero.Tipo.GASTO,
     ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
     movimientos = movimientos_base_periodo.filter(ajuste_saldo__isnull=True).select_related("categoria__parent")
+    movimientos, categoria_ids_filtro, etiqueta_ids_filtro = _apply_report_filters(request, request.user, movimientos)
     ingresos = movimientos.filter(tipo=MovimientoFinanciero.Tipo.INGRESO).aggregate(total=Sum("monto"))["total"] or Decimal("0")
     gastos_consumo_qs = movimientos.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
     gastos_caja_qs = gastos_consumo_qs.exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
@@ -2484,31 +2511,51 @@ def reporte_financiero_pdf(request):
     recurrentes = MovimientoRecurrente.objects.filter(usuario=request.user, activo=True).select_related("categoria__parent").order_by("tipo", "dia_mes", "concepto")
     gastos_categoria = gastos_por_categoria(gastos_consumo_qs, 8)
     saldo_deudas = Deuda.objects.filter(usuario=request.user, estado=Deuda.Estado.ACTIVA).aggregate(total=Sum("saldo_actual"))["total"] or Decimal("0")
-    pagos_deuda = PagoDeuda.objects.filter(deuda__usuario=request.user, estado=PagoDeuda.Estado.CONFIRMADO, fecha__range=(fecha_inicio, fecha_fin)).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+    pagos_deuda_qs = PagoDeuda.objects.filter(deuda__usuario=request.user, estado=PagoDeuda.Estado.CONFIRMADO, fecha__range=(fecha_inicio, fecha_fin))
+    if categoria_ids_filtro:
+        pagos_deuda_qs = pagos_deuda_qs.filter(deuda__categoria_id__in=categoria_ids_filtro)
+    if etiqueta_ids_filtro:
+        pagos_deuda_qs = pagos_deuda_qs.filter(deuda__etiquetas__id__in=etiqueta_ids_filtro).distinct()
+    pagos_deuda = pagos_deuda_qs.aggregate(total=Sum("monto"))["total"] or Decimal("0")
     resultado_caja = ingresos - gastos_caja - pagos_deuda
     resultado_consumo = ingresos - gastos_consumo
     cuentas_reporte = saldos_por_cuenta(request.user)
     saldo_disponible = sum((item["saldo"] for item in cuentas_reporte), Decimal("0"))
     patrimonio_neto = saldo_disponible - saldo_deudas
 
-    duracion = fecha_fin - fecha_inicio
-    fecha_fin_anterior = fecha_inicio - timedelta(days=1)
-    fecha_inicio_anterior = fecha_fin_anterior - duracion
+    if fecha_inicio.day == 1 and fecha_inicio.month == fecha_fin.month and fecha_inicio.year == fecha_fin.year:
+        if fecha_inicio.month == 1:
+            fecha_inicio_anterior = fecha_inicio.replace(year=fecha_inicio.year - 1, month=12, day=1)
+        else:
+            fecha_inicio_anterior = fecha_inicio.replace(month=fecha_inicio.month - 1, day=1)
+        ultimo_dia_prev = calendar.monthrange(fecha_inicio_anterior.year, fecha_inicio_anterior.month)[1]
+        fecha_fin_anterior = fecha_inicio_anterior.replace(day=min(fecha_fin.day, ultimo_dia_prev))
+    else:
+        duracion = fecha_fin - fecha_inicio
+        fecha_fin_anterior = fecha_inicio - timedelta(days=1)
+        fecha_inicio_anterior = fecha_fin_anterior - duracion
     movimientos_anteriores = MovimientoFinanciero.objects.filter(
         usuario=request.user,
         estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        ajuste_saldo__isnull=True,
         fecha__range=(fecha_inicio_anterior, fecha_fin_anterior),
     )
+    movimientos_anteriores, _, _ = _apply_report_filters(request, request.user, movimientos_anteriores)
     ingresos_anteriores = movimientos_anteriores.filter(tipo=MovimientoFinanciero.Tipo.INGRESO).aggregate(total=Sum("monto"))["total"] or Decimal("0")
     gastos_consumo_anteriores_qs = movimientos_anteriores.filter(tipo=MovimientoFinanciero.Tipo.GASTO)
     gastos_caja_anteriores_qs = gastos_consumo_anteriores_qs.exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
     gastos_consumo_anteriores = gastos_consumo_anteriores_qs.aggregate(total=Sum("monto"))["total"] or Decimal("0")
     gastos_caja_anteriores = gastos_caja_anteriores_qs.aggregate(total=Sum("monto"))["total"] or Decimal("0")
-    pagos_anteriores = PagoDeuda.objects.filter(
+    pagos_anteriores_qs = PagoDeuda.objects.filter(
         deuda__usuario=request.user,
         estado=PagoDeuda.Estado.CONFIRMADO,
         fecha__range=(fecha_inicio_anterior, fecha_fin_anterior),
-    ).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+    )
+    if categoria_ids_filtro:
+        pagos_anteriores_qs = pagos_anteriores_qs.filter(deuda__categoria_id__in=categoria_ids_filtro)
+    if etiqueta_ids_filtro:
+        pagos_anteriores_qs = pagos_anteriores_qs.filter(deuda__etiquetas__id__in=etiqueta_ids_filtro).distinct()
+    pagos_anteriores = pagos_anteriores_qs.aggregate(total=Sum("monto"))["total"] or Decimal("0")
     resultado_caja_anterior = ingresos_anteriores - gastos_caja_anteriores - pagos_anteriores
     resultado_consumo_anterior = ingresos_anteriores - gastos_consumo_anteriores
     tasa_resultado_caja = (resultado_caja / ingresos * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if ingresos else Decimal("0")
@@ -2836,17 +2883,42 @@ def reporte_financiero_pdf(request):
         debt_data.append(["Sin deudas activas", "", "0.00", "", ""])
     story.append(report_table(debt_data, [35 * mm, 53 * mm, 25 * mm, 28 * mm, 37 * mm], aligns=["LEFT", "LEFT", "RIGHT", "CENTER", "RIGHT"]))
 
-    upcoming_data = [["Vence", "Cuota", "Deuda", "Monto"]]
-    for item in cuotas_proximas_detalle[:15]:
-        upcoming_data.append([
-            item["fecha"].strftime("%d/%m/%Y"),
-            str(item["cuota_numero"] or "-") ,
-            Paragraph(escape(item["deuda"].concepto), styles["SmallMuted"]),
-            f"{item['monto']:.2f}",
+    if len(cuotas_proximas_detalle) > 8:
+        resumen_acreedores = {}
+        for item in cuotas_proximas_detalle:
+            acreedor_nombre = item["deuda"].acreedor or "Sin acreedor"
+            grupo = resumen_acreedores.setdefault(
+                acreedor_nombre,
+                {"count": 0, "proximo": item["fecha"], "total": Decimal("0")},
+            )
+            grupo["count"] += 1
+            if item["fecha"] < grupo["proximo"]:
+                grupo["proximo"] = item["fecha"]
+            grupo["total"] += item["monto"]
+        upcoming_data = [["Acreedor / tarjeta", "Cuotas", "Próximo vence", "Total"]]
+        for acreedor_nombre, grupo in sorted(resumen_acreedores.items(), key=lambda x: x[1]["total"], reverse=True):
+            upcoming_data.append([
+                Paragraph(escape(acreedor_nombre), styles["SmallMuted"]),
+                str(grupo["count"]),
+                grupo["proximo"].strftime("%d/%m/%Y"),
+                f"{grupo['total']:.2f}",
+            ])
+        story.extend([
+            Paragraph("Próximos pagos - 30 días (resumen por acreedor)", styles["Section"]),
+            report_table(upcoming_data, [86 * mm, 24 * mm, 38 * mm, 30 * mm], aligns=["LEFT", "CENTER", "CENTER", "RIGHT"]),
         ])
-    if len(upcoming_data) == 1:
-        upcoming_data.append(["-", "-", "Sin cuotas en los próximos 30 días", "0.00"])
-    story.extend([Paragraph("Próximos pagos - 30 días", styles["Section"]), report_table(upcoming_data, [32 * mm, 25 * mm, 91 * mm, 30 * mm], aligns=["CENTER", "CENTER", "LEFT", "RIGHT"])])
+    else:
+        upcoming_data = [["Vence", "Cuota", "Deuda", "Monto"]]
+        for item in cuotas_proximas_detalle:
+            upcoming_data.append([
+                item["fecha"].strftime("%d/%m/%Y"),
+                str(item["cuota_numero"] or "-"),
+                Paragraph(escape(item["deuda"].concepto), styles["SmallMuted"]),
+                f"{item['monto']:.2f}",
+            ])
+        if len(upcoming_data) == 1:
+            upcoming_data.append(["-", "-", "Sin cuotas en los próximos 30 días", "0.00"])
+        story.extend([Paragraph("Próximos pagos - 30 días", styles["Section"]), report_table(upcoming_data, [32 * mm, 25 * mm, 91 * mm, 30 * mm], aligns=["CENTER", "CENTER", "LEFT", "RIGHT"])])
 
     projection_data = [["Mes", "Ingresos recurrentes", "Gastos recurrentes", "Cuotas", "Saldo proyectado"]]
     for item in proyeccion_reporte:
@@ -3337,8 +3409,11 @@ def dashboard(request):
     fin_mes_siguiente = inicio_mes_siguiente.replace(
         day=calendar.monthrange(inicio_mes_siguiente.year, inicio_mes_siguiente.month)[1]
     )
-    generar_movimientos_recurrentes(hasta_fecha=hoy, usuario=request.user, solo_automaticos=True)
-    generar_pagos_deudas(hasta_fecha=fin_mes_siguiente, usuario=request.user)
+    autogen_cache_key = f"dashboard_autogen_{request.user.pk}_{hoy.isoformat()}"
+    if not cache.get(autogen_cache_key):
+        generar_movimientos_recurrentes(hasta_fecha=hoy, usuario=request.user, solo_automaticos=True)
+        generar_pagos_deudas(hasta_fecha=fin_mes_siguiente, usuario=request.user)
+        cache.set(autogen_cache_key, True, timeout=6 * 3600)
     tareas_hoy = Tarea.objects.none()
     tareas = Tarea.objects.none()
     if request.user.is_staff:
@@ -3497,16 +3572,32 @@ def dashboard(request):
             total=Sum("monto"),
         )
     }
+    pagos_historicos_qs = PagoDeuda.objects.filter(
+        deuda__usuario=request.user,
+        estado=PagoDeuda.Estado.CONFIRMADO,
+        fecha__gte=meses[0],
+        fecha__lte=hoy,
+    )
+    pagos_historicos = {
+        (item["mes"].year, item["mes"].month): item["total"]
+        for item in pagos_historicos_qs.order_by().annotate(
+            mes=TruncMonth("fecha"),
+        ).values("mes").annotate(
+            total=Sum("monto"),
+        )
+    }
     flujo_mensual = []
     for mes in meses:
         ingresos_mes = ingresos_historicos.get((mes.year, mes.month), Decimal("0"))
         gastos_mes = gastos_historicos.get((mes.year, mes.month), Decimal("0"))
+        deudas_mes = pagos_historicos.get((mes.year, mes.month), Decimal("0"))
         flujo_mensual.append(
             {
                 "mes": mes.strftime("%m/%Y"),
                 "ingresos": float(ingresos_mes),
                 "gastos": float(gastos_mes),
-                "margen": float(ingresos_mes - gastos_mes),
+                "deudas": float(deudas_mes),
+                "margen": float(ingresos_mes - gastos_mes - deudas_mes),
             }
         )
 
@@ -3529,24 +3620,33 @@ def dashboard(request):
             total=Sum("monto"),
         )
     }
+    pagos_diarios = {
+        item["fecha"]: item["total"]
+        for item in pagos_historicos_qs.order_by().values("fecha").annotate(
+            total=Sum("monto"),
+        )
+    }
 
     def flujo_por_dias(fechas):
         items = []
         for fecha in fechas:
             ingreso_dia = ingresos_diarios.get(fecha, Decimal("0"))
             gasto_dia = gastos_diarios.get(fecha, Decimal("0"))
+            deuda_dia = pagos_diarios.get(fecha, Decimal("0"))
             items.append(
                 {
                     "fecha": fecha.strftime("%d/%m"),
                     "ingresos": float(ingreso_dia),
                     "gastos": float(gasto_dia),
-                    "margen": float(ingreso_dia - gasto_dia),
+                    "deudas": float(deuda_dia),
+                    "margen": float(ingreso_dia - gasto_dia - deuda_dia),
                 }
             )
         return {
             "labels": [item["fecha"] for item in items],
             "ingresos": [item["ingresos"] for item in items],
             "gastos": [item["gastos"] for item in items],
+            "deudas": [item["deudas"] for item in items],
             "margen": [item["margen"] for item in items],
         }
 
@@ -3560,12 +3660,14 @@ def dashboard(request):
             "labels": [item["mes"] for item in flujo_mensual[-6:]],
             "ingresos": [item["ingresos"] for item in flujo_mensual[-6:]],
             "gastos": [item["gastos"] for item in flujo_mensual[-6:]],
+            "deudas": [item["deudas"] for item in flujo_mensual[-6:]],
             "margen": [item["margen"] for item in flujo_mensual[-6:]],
         },
         "flujoAnual": {
             "labels": [item["mes"] for item in flujo_mensual],
             "ingresos": [item["ingresos"] for item in flujo_mensual],
             "gastos": [item["gastos"] for item in flujo_mensual],
+            "deudas": [item["deudas"] for item in flujo_mensual],
             "margen": [item["margen"] for item in flujo_mensual],
         },
         "balanceGeneral": {
@@ -4211,6 +4313,11 @@ def analisis_financiero(request):
     else:
         cursor = fecha_inicio.replace(day=1)
         limite = fecha_fin.replace(day=1)
+        primer_mov_rango = movimientos.aggregate(fecha=Min("fecha"))["fecha"]
+        primer_pago_rango = pagos_periodo.aggregate(fecha=Min("fecha"))["fecha"]
+        primeras_rango = [f.replace(day=1) for f in (primer_mov_rango, primer_pago_rango) if f]
+        if primeras_rango:
+            cursor = max(cursor, min(primeras_rango))
         while cursor <= limite:
             siguiente = add_months(cursor, 1)
             periodos_flujo.append((cursor, siguiente, cursor.strftime("%m/%Y")))

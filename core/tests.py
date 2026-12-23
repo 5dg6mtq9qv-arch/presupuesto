@@ -4691,3 +4691,78 @@ class PlantillaMovimientoTests(TestCase):
         comp = resp.context["comparacion"]
         self.assertEqual(comp["fecha_inicio"], prev_month_first)
         self.assertEqual(comp["gastos"], Decimal("80.00"))
+
+    def test_gastos_por_categoria_agrupa_otros(self):
+        from core.views import gastos_por_categoria
+
+        hoy = timezone.localdate()
+        for idx in range(5):
+            cat = Categoria.objects.create(
+                usuario=self.user,
+                nombre=f"Extra {idx}",
+                tipo=Categoria.Tipo.FINANZAS,
+            )
+            MovimientoFinanciero.objects.create(
+                usuario=self.user,
+                tipo=MovimientoFinanciero.Tipo.GASTO,
+                categoria=cat,
+                cuenta=self.cuenta,
+                metodo_pago=self.metodo,
+                concepto=f"Gasto {idx}",
+                monto=Decimal(str(10 + idx)),
+                fecha=hoy,
+                estado=MovimientoFinanciero.Estado.CONFIRMADO,
+            )
+        qs = MovimientoFinanciero.objects.filter(usuario=self.user, tipo=MovimientoFinanciero.Tipo.GASTO)
+        res = gastos_por_categoria(qs, limit=3)
+        self.assertEqual(len(res), 3)
+        self.assertEqual(res[-1]["categoria"], "Otros")
+        self.assertAlmostEqual(sum(item["total"] for item in res), 60.0, places=2)
+
+    def test_reporte_csv_y_pdf_respetan_filtros(self):
+        hoy = timezone.localdate()
+        otra_cat = Categoria.objects.create(usuario=self.user, nombre="Salud", tipo=Categoria.Tipo.FINANZAS)
+        otra_sub = Categoria.objects.create(usuario=self.user, nombre="Farmacia", parent=otra_cat, tipo=Categoria.Tipo.FINANZAS)
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Bus filtrado",
+            monto=Decimal("5.00"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=otra_sub,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Medicina excluida",
+            monto=Decimal("30.00"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.CONFIRMADO,
+        )
+        csv_resp = self.client.get(
+            reverse("reporte_financiero_csv"),
+            {"fecha_inicio": hoy.isoformat(), "fecha_fin": hoy.isoformat(), "categoria": str(self.categoria_padre.pk)},
+        )
+        self.assertEqual(csv_resp.status_code, 200)
+        body = csv_resp.content.decode("utf-8")
+        self.assertIn("Bus filtrado", body)
+        self.assertNotIn("Medicina excluida", body)
+
+        pdf_resp = self.client.get(
+            reverse("reporte_financiero_pdf"),
+            {"fecha_inicio": hoy.isoformat(), "fecha_fin": hoy.isoformat(), "categoria": str(self.categoria_padre.pk)},
+        )
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertTrue(pdf_resp.content.startswith(b"%PDF-"))
+
+    def test_dashboard_incluye_deudas_en_flujo_y_estado_vacio_presupuesto(self):
+        resp = self.client.get(reverse("dashboard"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("deudas", resp.context["chart_data"]["flujoMensual"])
+        self.assertContains(resp, "Crear presupuesto")
