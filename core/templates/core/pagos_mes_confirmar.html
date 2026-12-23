@@ -29,13 +29,17 @@
     {% csrf_token %}
     <input type="hidden" name="acreedor" value="{{ acreedor_seleccionado }}">
     <div style="grid-column: 1 / -1;">
+      <div style="display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin-bottom:.6rem;">
+        <input class="form-control form-control-sm" id="buscar-cuota" type="search" placeholder="Buscar cuota, acreedor o concepto..." style="flex:1; min-width:200px;">
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="solo-vencidas-btn">Solo vencidas o de hoy</button>
+      </div>
       <label class="debt-payment bulk-payment-select-all">
         <input id="seleccionar-todas" type="checkbox" checked>
         <span><strong>Seleccionar todas</strong><small class="muted">Puedes quitar las cuotas que no quieras pagar ahora.</small></span>
       </label>
       <div class="paid-installments-list mb-2">
         {% for pago in pagos %}
-          <label class="debt-payment bulk-payment-option">
+          <label class="debt-payment bulk-payment-option" data-cuota-search="{{ pago.deuda.acreedor|lower }} {{ pago.deuda.concepto|lower }}" data-cuota-fecha="{{ pago.fecha|date:'Y-m-d' }}">
             <input class="cuota-checkbox" type="checkbox" name="pagos" value="{{ pago.pk }}" data-monto="{{ pago.monto_aplicable|stringformat:'f' }}"{% if pago.seleccionado %} checked{% endif %}>
             <span class="debt-payment-main">
               <span class="debt-payment-title">
@@ -113,6 +117,26 @@
       actualizarSeleccion();
     });
     checkboxes.forEach(item => item.addEventListener("change", actualizarSeleccion));
+    const buscarCuota = document.getElementById("buscar-cuota");
+    const soloVencidasBtn = document.getElementById("solo-vencidas-btn");
+    const cuotaItems = [...document.querySelectorAll(".bulk-payment-option")];
+    const hoyIso = new Date().toISOString().slice(0, 10);
+    let soloVencidas = false;
+    const filtrarCuotas = () => {
+      const q = (buscarCuota?.value || "").trim().toLowerCase();
+      cuotaItems.forEach(row => {
+        const matchQ = !q || (row.dataset.cuotaSearch || "").includes(q);
+        const matchDue = !soloVencidas || (row.dataset.cuotaFecha || "") <= hoyIso;
+        row.hidden = !(matchQ && matchDue);
+      });
+    };
+    buscarCuota?.addEventListener("input", filtrarCuotas);
+    soloVencidasBtn?.addEventListener("click", () => {
+      soloVencidas = !soloVencidas;
+      soloVencidasBtn.classList.toggle("btn-primary", soloVencidas);
+      soloVencidasBtn.classList.toggle("btn-outline-secondary", !soloVencidas);
+      filtrarCuotas();
+    });
     cuenta.addEventListener("change", actualizar);
     cuenta.addEventListener("input", actualizar);
     montoIngresado.addEventListener("input", actualizarSeleccion);

@@ -98,6 +98,12 @@
         <span class="material-symbols-outlined">save</span>
         <span>Guardar {{ tipo }}</span>
       </button>
+      {% if not form.instance.pk %}
+      <button class="btn btn-outline-primary" type="submit" name="save_and_new" value="1" data-save-and-new title="Guardar y registrar otro">
+        <span class="material-symbols-outlined">add_circle</span>
+        <span>Guardar y otro</span>
+      </button>
+      {% endif %}
       <a class="btn btn-outline-secondary btn-icon" href="{% url 'movimiento_list' %}?tipo={{ back_tipo }}" title="Cancelar" aria-label="Cancelar">
         <span class="material-symbols-outlined">close</span>
       </a>
@@ -189,7 +195,9 @@
 
     const back = form.querySelector("[data-expense-back]");
     const next = form.querySelector("[data-expense-next]");
-    const save = form.querySelector('button[type="submit"]');
+    const save = form.querySelector('button[type="submit"]:not([data-save-and-new])');
+    const saveAndNew = form.querySelector('[data-save-and-new]');
+    const isQuickSaveReady = form.dataset.preloaded === "1" || Boolean({% if form.instance.pk %}true{% else %}false{% endif %});
     const error = form.querySelector("[data-expense-error]");
     let currentStep = 1;
 
@@ -206,12 +214,13 @@
     };
 
     const missingField = step => {
+      const esGasto = form.dataset.movementType === "gasto";
       if (step === 1) {
         if (!input("categoria")?.value) return ["categoria", "Selecciona una categoría para continuar."];
-        if (!input("concepto")?.value.trim()) return ["concepto", "Escribe una descripción del gasto."];
+        if (!input("concepto")?.value.trim()) return ["concepto", esGasto ? "Escribe una descripción del gasto." : "Escribe una descripción del ingreso."];
       }
       if (step === 2) {
-        if (isCredit()) {
+        if (esGasto && isCredit()) {
           if (!input("acreedor_credito")?.value && !input("nuevo_acreedor_credito")?.value.trim()) {
             return ["acreedor_credito", "Selecciona un acreedor o escribe uno nuevo."];
           }
@@ -220,12 +229,12 @@
           }
           if (!input("fecha_pago")?.value) return ["fecha_pago", "Indica la fecha de la primera cuota."];
         } else if (!input("cuenta")?.value) {
-          return ["cuenta", "Selecciona la cuenta de donde sale el dinero."];
+          return ["cuenta", esGasto ? "Selecciona la cuenta de donde sale el dinero." : "Selecciona la cuenta donde entra el dinero."];
         }
       }
       if (step === 3) {
         if (!input("monto")?.value || Number(input("monto").value) <= 0) return ["monto", "Indica un monto mayor que cero."];
-        if (!input("fecha")?.value) return ["fecha", "Indica la fecha de la compra."];
+        if (!input("fecha")?.value) return ["fecha", esGasto ? "Indica la fecha de la compra." : "Indica la fecha del ingreso."];
       }
       return null;
     };
@@ -253,7 +262,8 @@
       });
       back.hidden = currentStep === 1;
       next.hidden = currentStep === 3;
-      save.hidden = currentStep !== 3;
+      save.hidden = !isQuickSaveReady && currentStep !== 3;
+      if (saveAndNew) saveAndNew.hidden = currentStep !== 3;
       error.hidden = true;
       updateSummary();
     };

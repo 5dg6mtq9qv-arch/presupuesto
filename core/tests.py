@@ -4806,3 +4806,35 @@ class PlantillaMovimientoTests(TestCase):
         self.assertEqual(list_resp.context["resumen_filtrado"]["cantidad"], 1)
         self.assertEqual(list_resp.context["resumen_filtrado"]["total"], Decimal("400.00"))
         self.assertContains(list_resp, "Este mes")
+
+    def test_guardar_y_otro_y_listado_excluye_eliminados_por_defecto(self):
+        hoy = timezone.localdate()
+        resp = self.client.post(
+            reverse("movimiento_gasto_create"),
+            {
+                "categoria": self.categoria.pk,
+                "cuenta": self.cuenta.pk,
+                "metodo_pago": self.metodo.pk,
+                "concepto": "Café rápido",
+                "monto": "2.50",
+                "fecha": hoy.isoformat(),
+                "save_and_new": "1",
+            },
+        )
+        self.assertRedirects(resp, reverse("movimiento_gasto_create"))
+
+        eliminado = MovimientoFinanciero.objects.create(
+            usuario=self.user,
+            tipo=MovimientoFinanciero.Tipo.GASTO,
+            categoria=self.categoria,
+            cuenta=self.cuenta,
+            metodo_pago=self.metodo,
+            concepto="Gasto borrado",
+            monto=Decimal("9.99"),
+            fecha=hoy,
+            estado=MovimientoFinanciero.Estado.ELIMINADO,
+        )
+        list_normal = self.client.get(reverse("movimiento_list"), {"tipo": "gasto"})
+        self.assertNotContains(list_normal, "Gasto borrado")
+        list_elim = self.client.get(reverse("movimiento_list"), {"tipo": "gasto", "estado": "eliminado"})
+        self.assertContains(list_elim, eliminado.concepto)

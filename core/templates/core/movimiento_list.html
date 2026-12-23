@@ -12,6 +12,9 @@
     <a class="tab {% if filters.estado == 'pendiente' %}active{% endif %}" href="{% url 'movimiento_list' %}?tipo={{ active_tipo }}&amp;estado=pendiente">Pendientes{% if pendientes_tipo_count %} ({{ pendientes_tipo_count }}){% endif %}</a>
   </div>
   <div style="display:flex; gap:.45rem; align-items:center;">
+    <a class="btn btn-outline-secondary btn-icon shadow-sm" href="{% url 'reporte_financiero_csv' %}?tipo={{ active_tipo }}{% if filters.fecha_desde %}&amp;fecha_inicio={{ filters.fecha_desde }}{% endif %}{% if filters.fecha_hasta %}&amp;fecha_fin={{ filters.fecha_hasta }}{% endif %}{% if filters.categoria %}&amp;categoria={{ filters.categoria }}{% endif %}{% if filters.cuenta %}&amp;cuenta={{ filters.cuenta }}{% endif %}{% if filters.metodo %}&amp;metodo={{ filters.metodo }}{% endif %}{% if filters.etiqueta %}&amp;etiquetas={{ filters.etiqueta }}{% endif %}{% if filters.q %}&amp;q={{ filters.q|urlencode }}{% endif %}" title="Exportar listado CSV" aria-label="Exportar listado CSV">
+      <span class="material-symbols-outlined">table_view</span>
+    </a>
     <a class="btn btn-outline-secondary btn-icon shadow-sm" href="{% url 'plantilla_list' %}" title="Atajos frecuentes" aria-label="Atajos frecuentes">
       <span class="material-symbols-outlined">bolt</span>
     </a>
@@ -144,8 +147,6 @@
           <th>Cuenta</th>
           <th>Método</th>
           <th>{% if active_tipo == "gasto" %}Fecha de compra{% else %}Fecha de ingreso{% endif %}</th>
-          {% if active_tipo == "gasto" %}<th>Pago máximo</th>{% endif %}
-          <th>Comprobante</th>
           <th></th>
         </tr>
       </thead>
@@ -186,29 +187,21 @@
             </td>
             <td class="amount">{{ movimiento.monto }}</td>
             <td>{% if movimiento.cuenta %}{{ movimiento.cuenta }}{% elif movimiento.estado == "pendiente" %}<span class="muted">Por elegir</span>{% else %}General{% endif %}</td>
-            <td>{{ movimiento.metodo_pago|default:"" }}</td>
-            <td>{{ movimiento.fecha }}</td>
-            {% if active_tipo == "gasto" %}
-              <td>
-                {% if movimiento.fecha_pago %}
-                  <span class="badge rounded-pill text-bg-warning">{{ movimiento.fecha_pago }}</span>
-                {% else %}
-                  <span class="muted">—</span>
-                {% endif %}
-              </td>
-            {% endif %}
             <td>
-              {% if movimiento.comprobante %}
-                <a class="btn btn-sm btn-outline-primary btn-icon" href="{{ movimiento.comprobante.url }}" target="_blank" rel="noopener" title="Ver comprobante" aria-label="Ver comprobante">
-                  <span class="material-symbols-outlined">attach_file</span>
-                </a>
-              {% else %}
-                <span class="muted">Sin archivo</span>
+              {{ movimiento.metodo_pago|default:"" }}
+              {% if active_tipo == "gasto" and movimiento.fecha_pago %}
+                <div class="small"><span class="badge rounded-pill text-bg-warning">Pagar hasta {{ movimiento.fecha_pago }}</span></div>
               {% endif %}
             </td>
+            <td>{{ movimiento.fecha }}</td>
             <td>
               {% if movimiento.estado == "pendiente" %}
                 <span class="action-icons">
+                  {% if movimiento.comprobante %}
+                    <a class="btn btn-sm btn-outline-secondary btn-icon" href="{{ movimiento.comprobante.url }}" target="_blank" rel="noopener" title="Ver comprobante" aria-label="Ver comprobante">
+                      <span class="material-symbols-outlined">attach_file</span>
+                    </a>
+                  {% endif %}
                   <a class="btn btn-sm btn-primary btn-icon" href="{% url 'movimiento_confirmar' movimiento.pk %}" title="{% if movimiento.tipo == 'ingreso' %}Confirmar recepción y elegir cuenta{% else %}Confirmar pago y elegir cuenta{% endif %}" aria-label="{% if movimiento.tipo == 'ingreso' %}Confirmar recepción y elegir cuenta{% else %}Confirmar pago y elegir cuenta{% endif %}" data-confirm-movement data-confirm-url="{% url 'movimiento_confirmar' movimiento.pk %}" data-movement-type="{{ movimiento.tipo }}" data-movement-concept="{{ movimiento.concepto }}" data-movement-amount="{{ movimiento.monto|stringformat:'f' }}" data-suggested-account="{% firstof movimiento.cuenta_id movimiento.recurrente.cuenta_id '' %}">
                     <span class="material-symbols-outlined">check</span>
                   </a>
@@ -226,6 +219,11 @@
                 </span>
               {% elif movimiento.estado == "confirmado" and not movimiento.ajuste_saldo %}
                 <span class="action-icons">
+                  {% if movimiento.comprobante %}
+                    <a class="btn btn-sm btn-outline-secondary btn-icon" href="{{ movimiento.comprobante.url }}" target="_blank" rel="noopener" title="Ver comprobante" aria-label="Ver comprobante">
+                      <span class="material-symbols-outlined">attach_file</span>
+                    </a>
+                  {% endif %}
                   <a class="btn btn-sm btn-outline-success btn-icon" href="{% url create_url_name %}?repetir={{ movimiento.pk }}" title="Repetir con fecha de hoy" aria-label="Repetir con fecha de hoy">
                     <span class="material-symbols-outlined">content_copy</span>
                   </a>
@@ -245,7 +243,7 @@
           </tr>
         {% empty %}
           <tr>
-            <td colspan="{% if active_tipo == 'gasto' %}10{% else %}9{% endif %}" class="muted">
+            <td colspan="8" class="muted">
               {% if active_tipo == "gasto" %}Sin gastos registrados.{% else %}Sin ingresos registrados.{% endif %}
             </td>
           </tr>

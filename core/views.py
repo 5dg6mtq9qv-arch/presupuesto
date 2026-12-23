@@ -2544,6 +2544,22 @@ def reporte_financiero_csv(request):
     )
     movimientos = movimientos_base_periodo.filter(ajuste_saldo__isnull=True).select_related("categoria__parent", "cuenta", "metodo_pago").prefetch_related("etiquetas")
     movimientos, _, _ = _apply_report_filters(request, request.user, movimientos)
+    tipo_filtro = request.GET.get("tipo", "")
+    if tipo_filtro in {MovimientoFinanciero.Tipo.INGRESO, MovimientoFinanciero.Tipo.GASTO}:
+        movimientos = movimientos.filter(tipo=tipo_filtro)
+    cuenta_filtro = request.GET.get("cuenta", "")
+    if cuenta_filtro.isdigit():
+        movimientos = movimientos.filter(cuenta_id=cuenta_filtro)
+    metodo_filtro = request.GET.get("metodo", "")
+    if metodo_filtro.isdigit():
+        movimientos = movimientos.filter(metodo_pago_id=metodo_filtro)
+    q_filtro = request.GET.get("q", "").strip()
+    if q_filtro:
+        movimientos = movimientos.filter(
+            Q(concepto__icontains=q_filtro)
+            | Q(categoria__nombre__icontains=q_filtro)
+            | Q(categoria__parent__nombre__icontains=q_filtro)
+        )
     if request.GET.get("vista") == "caja":
         movimientos = movimientos.exclude(metodo_pago__tipo=MetodoPago.Tipo.CREDITO)
 
@@ -5205,6 +5221,8 @@ def movimiento_list(request):
         MovimientoFinanciero.Estado.ELIMINADO,
     }:
         movimientos = movimientos.filter(estado=estado)
+    else:
+        movimientos = movimientos.exclude(estado=MovimientoFinanciero.Estado.ELIMINADO)
     if categoria_id.isdigit():
         categoria = Categoria.objects.filter(
             pk=categoria_id,
@@ -5459,6 +5477,8 @@ def _handle_movimiento_create(request, tipo):
                     plantilla.etiquetas.set(movimiento.etiquetas.all())
             registrar_auditoria(request, RegistroAuditoria.Accion.CREAR, movimiento, cambios={"monto": str(movimiento.monto)})
             messages.success(request, "Ingreso creado." if tipo == MovimientoFinanciero.Tipo.INGRESO else "Gasto creado.")
+            if request.POST.get("save_and_new") == "1":
+                return redirect("movimiento_ingreso_create" if tipo == MovimientoFinanciero.Tipo.INGRESO else "movimiento_gasto_create")
             return redirect(f"{reverse('movimiento_list')}?tipo={tipo}")
     else:
         form = MovimientoFinancieroForm(user=request.user, tipo=tipo, initial=movimiento_initial_from_query(request, tipo=tipo))
