@@ -1153,7 +1153,7 @@ def proyeccion_recurrente(user, base_fecha, saldo_inicial=Decimal("0")):
 
 
 def proyeccion_historica(user, base_fecha, saldo_inicial=Decimal("0"), meses_horizonte=12):
-    """Estimate future balance over 3/6/12 months from recent historical averages and scheduled debt installments."""
+    """Estimate future balance over 3/6/12 months using full historical outflows (cash + debt/card payments) vs no-new-card scenario."""
     inicio_actual = base_fecha.replace(day=1)
     month_index_start = inicio_actual.month - 1 - 5
     start_year = inicio_actual.year + month_index_start // 12
@@ -1183,14 +1183,34 @@ def proyeccion_historica(user, base_fecha, saldo_inicial=Decimal("0"), meses_hor
         .values("mes")
         .annotate(total=Sum("monto"))
     }
+    pagos_hist_mes = {
+        (row["mes"].year, row["mes"].month): row["total"]
+        for row in PagoDeuda.objects.filter(
+            deuda__usuario=user,
+            estado=PagoDeuda.Estado.CONFIRMADO,
+            fecha__range=(ventana_inicio, base_fecha),
+        )
+        .order_by()
+        .annotate(mes=TruncMonth("fecha"))
+        .values("mes")
+        .annotate(total=Sum("monto"))
+    }
     meses_activos = sorted(set(ingresos_mes.keys()) | set(gastos_mes.keys()))
     num_meses = Decimal(len(meses_activos)) if meses_activos else Decimal("1")
     total_ing = sum(ingresos_mes.values(), Decimal("0"))
     total_gas = sum(gastos_mes.values(), Decimal("0"))
     promedio_ingresos = (total_ing / num_meses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if meses_activos else Decimal("0")
-    promedio_gastos = (total_gas / num_meses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if meses_activos else Decimal("0")
+    promedio_gastos_directos = (total_gas / num_meses).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if meses_activos else Decimal("0")
+    meses_con_pagos = len(pagos_hist_mes)
+    promedio_pagos_deuda = (
+        (sum(pagos_hist_mes.values(), Decimal("0")) / Decimal(meses_con_pagos)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if meses_con_pagos
+        else Decimal("0")
+    )
+    promedio_salidas_reales = (promedio_gastos_directos + promedio_pagos_deuda).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    saldo = Decimal(saldo_inicial)
+    saldo_realista = Decimal(saldo_inicial)
+    saldo_sin_nuevas_deudas = Decimal(saldo_inicial)
     serie = []
     for offset in range(1, meses_horizonte + 1):
         month_index = base_fecha.month - 1 + offset
@@ -1203,27 +1223,28 @@ def proyeccion_historica(user, base_fecha, saldo_inicial=Decimal("0"), meses_hor
             (item["monto"] for item in cuotas if item["estado"] == PagoDeuda.Estado.PENDIENTE),
             Decimal("0"),
         )
-        flujo_neto = promedio_ingresos - promedio_gastos - pagos_deuda
-        saldo += flujo_neto
+        salidas_realistas_mes = promedio_gastos_directos + max(pagos_deuda, promedio_pagos_deuda)
+        saldo_realista += promedio_ingresos - salidas_realistas_mes
+        saldo_sin_nuevas_deudas += promedio_ingresos - promedio_gastos_directos - pagos_deuda
         serie.append(
             {
                 "mes": f"{month:02d}/{year}",
-                "ingresos": float(promedio_ingresos),
-                "gastos": float(promedio_gastos),
                 "deudas": float(pagos_deuda),
-                "flujo_neto": float(flujo_neto),
-                "saldo": float(saldo),
+                "saldo": float(saldo_realista),
+                "saldo_sin_tarjeta": float(saldo_sin_nuevas_deudas),
             }
         )
     return {
         "meses_base": len(meses_activos),
         "promedio_ingresos": float(promedio_ingresos),
-        "promedio_gastos": float(promedio_gastos),
+        "promedio_gastos": float(promedio_salidas_reales),
+        "promedio_gastos_directos": float(promedio_gastos_directos),
+        "promedio_pagos_deuda": float(promedio_pagos_deuda),
         "saldo_inicial": float(saldo_inicial),
         "labels": [item["mes"] for item in serie],
         "saldo": [item["saldo"] for item in serie],
+        "saldo_sin_tarjeta": [item["saldo_sin_tarjeta"] for item in serie],
         "deudas": [item["deudas"] for item in serie],
-        "flujo_neto": [item["flujo_neto"] for item in serie],
     }
 
 

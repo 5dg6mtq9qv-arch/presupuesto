@@ -387,8 +387,8 @@
       </div>
     </div>
     <div class="chart-insights">
-      <div class="chart-insight"><small>Saldo estimado al cierre</small><strong data-hist-final>0,00</strong></div>
-      <div class="chart-insight"><small>Promedio ingresos / gastos</small><strong data-hist-avg>0,00 / 0,00</strong></div>
+      <div class="chart-insight"><small>Al ritmo actual (cierre)</small><strong data-hist-final>0,00</strong></div>
+      <div class="chart-insight"><small>Promedio ingresos / salidas</small><strong data-hist-avg>0,00 / 0,00</strong></div>
       <div class="chart-insight"><small>Punto más bajo</small><strong data-hist-low>0,00</strong></div>
     </div>
     <div class="chart-box">
@@ -769,15 +769,16 @@
       updatePayTagSummary(mode);
     }));
 
-    const hist = data.estimadoHistorico || {labels: [], saldo: [], deudas: [], promedio_ingresos: 0, promedio_gastos: 0, meses_base: 0};
+    const hist = data.estimadoHistorico || {labels: [], saldo: [], saldo_sin_tarjeta: [], deudas: [], promedio_ingresos: 0, promedio_gastos: 0, meses_base: 0};
     let histHorizon = 6;
     const histChart = new Chart(document.getElementById("estimadoHistoricoChart"), {
       type: "line",
       data: {
         labels: [],
         datasets: [
-          { label: "Saldo estimado", data: [], borderColor: "#14a89a", backgroundColor: "rgba(20, 168, 154, .14)", pointBackgroundColor: ctx => Number(ctx.raw) < 0 ? "#ef4a4a" : "#14a89a", pointRadius: 4, fill: true, tension: .3, borderWidth: 3 },
-          { label: "Cuotas programadas", data: [], type: "bar", backgroundColor: "rgba(99, 102, 241, .68)", borderRadius: 6 },
+          { label: "Si sigues tu ritmo actual", data: [], borderColor: "#14a89a", backgroundColor: "rgba(20, 168, 154, .12)", pointBackgroundColor: ctx => Number(ctx.raw) < 0 ? "#ef4a4a" : "#14a89a", pointRadius: 4, fill: true, tension: .3, borderWidth: 3 },
+          { label: "Sin nuevas compras con tarjeta", data: [], borderColor: "#0ea5e9", borderDash: [6, 4], pointRadius: 3, fill: false, tension: .3, borderWidth: 2 },
+          { label: "Cuotas ya programadas", data: [], type: "bar", backgroundColor: "rgba(99, 102, 241, .68)", borderRadius: 6 },
         ],
       },
       options: moneyOptions,
@@ -787,7 +788,8 @@
       histChart.data.labels = (hist.labels || []).slice(0, histHorizon);
       const balances = (hist.saldo || []).slice(0, histHorizon).map(Number);
       histChart.data.datasets[0].data = balances;
-      histChart.data.datasets[1].data = (hist.deudas || []).slice(0, histHorizon).map(Number);
+      histChart.data.datasets[1].data = (hist.saldo_sin_tarjeta || []).slice(0, histHorizon).map(Number);
+      histChart.data.datasets[2].data = (hist.deudas || []).slice(0, histHorizon).map(Number);
       histChart.update();
       const cierre = balances.at(-1) || 0;
       const minimo = balances.length ? Math.min(...balances) : 0;
